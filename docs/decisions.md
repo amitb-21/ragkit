@@ -6,8 +6,9 @@ document differ, the implementation plan wins.
 ## 2026-12-03
 
 ### D1. `ports.py` and `models.py` may import numpy
-- **Decision:** `ragkit/ports.py` and `ragkit/models.py` import only the standard library, `typing`
-  and `numpy` (vectors are `np.ndarray`). No other third-party imports.
+- **Decision:** `ragkit/models.py` imports only the standard library, `typing` and `numpy`.
+  `ragkit/ports.py` imports the same plus `ragkit.models` (and nothing else from ragkit), see D16.
+  No other third-party imports in either file.
 - **Reason:** the design's `Embedder` and `VectorStore` ports use `np.ndarray`; a numpy-free port
   layer would need a custom vector type for no benefit.
 

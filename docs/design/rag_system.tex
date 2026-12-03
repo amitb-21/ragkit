@@ -476,7 +476,7 @@ source, so a person can check it.
   \node[layer=good] (core) at (0,-3.6) {\textbf{Core library \code{ragkit}}\\
     \sub{data models \textbullet{} ingestion pipeline \textbullet{} hybrid retriever and fusion \textbullet{} context builder \textbullet{} RAG pipeline \textbullet{} metrics \textbullet{} experiment runner}};
   \node[layer=warn] (ports) at (0,-5.4) {\textbf{Ports (Protocols)}\\
-    \sub{\code{Loader} \textbullet{} \code{Chunker} \textbullet{} \code{Embedder} \textbullet{} \code{VectorStore} \textbullet{} \code{KeywordIndex} \textbullet{} \code{Reranker} \textbullet{} \code{QueryTransformer} \textbullet{} \code{LLMClient} \textbullet{} \code{CitationVerifier} \textbullet{} \code{Judge} \textbullet{} \code{Cache}}};
+    \sub{\code{Loader} \textbullet{} \code{Chunker} \textbullet{} \code{Tokenizer} \textbullet{} \code{Embedder} \textbullet{} \code{VectorStore} \textbullet{} \code{KeywordIndex} \textbullet{} \code{Reranker} \textbullet{} \code{QueryTransformer} \textbullet{} \code{LLMClient} \textbullet{} \code{CitationVerifier} \textbullet{} \code{Judge} \textbullet{} \code{Cache}}};
   \node[layer=black] (ad) at (0,-7.2) {\textbf{Adapters (chosen by config or plugins)}\\
     \sub{md/html/pdf loaders \textbullet{} sentence-transformers / TEI / API embedders \textbullet{} FAISS / pgvector / Qdrant \textbullet{} BM25 / search-engine HTTP \textbullet{} cross-encoder \textbullet{} OpenAI-compatible / Ollama LLMs \textbullet{} Redis cache}};
   \draw[arr] (cl) -- (sv);
@@ -642,9 +642,9 @@ class Answer:
     trace_id: str
 \end{lstlisting}
 
-\code{models.py} and \code{ports.py} may import only the standard library, \code{typing} and
-\code{numpy} (vectors are \code{np.ndarray}); an automated test enforces this so the core never
-depends on a concrete library. Types needed only by later features (\code{Turn},
+\code{models.py} may import only the standard library, \code{typing} and \code{numpy} (vectors are
+\code{np.ndarray}); \code{ports.py} may additionally import \code{ragkit.models}. An automated test
+enforces this so the core never depends on a concrete library. Types needed only by later features (\code{Turn},
 \code{TableSchema}, evaluation types for the judge) are added with those features.
 
 \subsection{Ports}
@@ -660,6 +660,12 @@ class Loader(Protocol):
 
 class Chunker(Protocol):
     def split(self, doc: Document) -> list[Chunk]: ...
+
+class Tokenizer(Protocol):                 # counts tokens for chunk sizes
+    @property
+    def name(self) -> str: ...
+    def count(self, text: str) -> int: ...
+    def offsets(self, text: str) -> list[tuple[int, int]]: ...   # token spans in the text
 
 class Embedder(Protocol):
     @property
@@ -829,6 +835,7 @@ embedder:
   # normalize: true
   # trust_remote_code: false         # warning logged if enabled
   batch_size: 64
+  device: cpu                        # cpu | cuda | mps
 
 collections:                         # optional per-collection overrides
   legal-docs:
@@ -899,8 +906,9 @@ A chunk is the unit that gets embedded, retrieved and cited. Bad chunks cannot b
 better model later, so the chunker follows four rules:
 
 \begin{enumerate}[leftmargin=*]
-  \item \textbf{Never cross a section.} A chunk belongs to exactly one heading path, so it never
-        mixes two topics.
+  \item \textbf{Never cross a section.} A chunk belongs to one section, so it never mixes two
+        topics. The only exception is small sibling sections merged together (below); their chunk
+        takes the shared parent's heading path.
   \item \textbf{Never split a block that fits.} Paragraphs, lists, tables and code blocks are kept
         whole. Many documents put a complete rule in one paragraph, and its last sentence often
         changes the meaning of the first (``\ldots{} unless approved by the HR head''). Cutting
@@ -932,7 +940,7 @@ a layout-aware parser (Section~\ref{sec:moreloaders}) is needed for reliable tab
 
 \begin{lstlisting}[language=Python]
 @register("chunker", "structure-aware")
-class StructureAwareChunker:
+class StructureAwareChunker:                 # signature abbreviated; all chunker settings in Section 7
     def __init__(self, max_tokens: int = 400, min_tokens: int = 100,
                  overlap: str = "last_block", tokenizer: str = "BAAI/bge-small-en-v1.5"): ...
 
@@ -974,9 +982,11 @@ class StructureAwareChunker:
         (\code{merge\_small: siblings}, the default). A small section with no small sibling stays its
         own chunk; its embedded heading path still helps retrieval. Merging into a large neighbour
         (\code{merge\_small: any}) would bury a short topic inside a long unrelated one, so it is kept
-        only as an option to compare on the benchmarks. The merged chunk's text starts at the first
-        section's heading line (\code{Section.heading\_start}), so every sub-heading stays visible.
-  \item \textbf{Keep-together rules} (optional, per collection): regular expressions for units
+        only as an option to compare on the benchmarks. When it fits within \code{max\_tokens}, the
+        merged chunk's text starts at the first section's heading line (\code{Section.heading\_start}),
+        so every sub-heading stays visible.
+  \item \textbf{Keep-together rules} (optional, set in the chunker configuration; a per-collection
+        override can be added later if needed): regular expressions for units
         that must not be split, such as legal clauses (\code{\^{}Clause \textbackslash d+}) or
         definitions. A unit starts at a matching block and runs to the next match or the section end.
         It stays whole up to \code{keep\_together\_max\_tokens}; beyond that it splits only at block
@@ -1010,8 +1020,8 @@ here, for simplicity):
 Section & Content & Resulting chunks \\
 \midrule
 Sick Leave & 1,000 words: 6 paragraphs (90--250 words each), a 4-step list, and a 3-row table of leave types & 3 chunks of 300--400 words, each ending at a paragraph end. The list and the table each stay whole inside one chunk. Each chunk starts with the previous chunk's last paragraph when it is short. \\
-Bereavement Leave & 120 words, one paragraph & 1 chunk \\
-Holidays & 8 words: ``See the yearly list.'' & Merged with Bereavement Leave, its small sibling under the same parent, so no 8-word chunk exists; Sick Leave is not merged into \\
+Bereavement Leave & 60 words, one paragraph (under \code{min\_tokens} = 100) & Merged with Holidays, its small sibling \\
+Holidays & 8 words: ``See the yearly list.'' & Merged with Bereavement Leave (68 words together, the best the two small siblings can reach); Sick Leave is large and stays separate \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1091,7 +1101,9 @@ transaction.
 \begin{itemize}[leftmargin=*]
   \item \textbf{Batch} texts (32--128 per call) and sort by length within a batch to reduce
         padding.
-  \item \textbf{Cache} vectors keyed by \code{sha256(model\_id + embed\_text)}; re-ingesting
+  \item \textbf{Cache} vectors keyed by a hash of the model ID, the text, whether it is a query or a
+        document, the prefix applied and the normalisation setting (everything that changes the
+        vector); re-ingesting
         unchanged chunks then costs nothing, and experiments that only change retrieval
         settings reuse every vector.
   \item \textbf{Normalize} vectors to unit length so inner product equals cosine similarity.
@@ -1117,7 +1129,7 @@ Setting & Why \\
 \code{max\_seq\_length} & Longer input is truncated; chunk sizes are validated against it \\
 \code{dim} & Must match the index; checked against the loaded model \\
 \code{normalize} & Unit vectors so inner product equals cosine similarity \\
-\code{trust\_remote\_code} & Off by default: some models run custom code from their repository at load time; enabling it logs a warning \\
+\code{trust\_remote\_code} & Off by default: some models run custom code from their repository at load time. A model that needs it (nomic-embed-text, for example) fails to load until you set it explicitly; enabling it logs a warning, and the model revision must then be pinned to a specific commit so the code cannot change underneath you \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1816,7 +1828,7 @@ results arrive as a final event that marks sentences; that trade-off is worth di
 \toprule
 Cache & Key & Notes \\
 \midrule
-Embeddings & \code{sha256(model\_id, text)} & Always safe; biggest saving in ingestion and experiments. \\
+Embeddings & hash of model ID, text, query/document role, prefix, normalisation & Always safe; biggest saving in ingestion and experiments. \\
 Retrieval & question, filters, groups, config hash, index version & Invalidated automatically by a new index version. \\
 Answers & retrieval key + prompt version + LLM model & Exact repeats only; safe for FAQs. \\
 Semantic & embedding similarity above a threshold & Risky: similar questions can need different answers; measure its error rate before enabling. \\
@@ -1853,8 +1865,9 @@ Each benchmark adapter converts its questions into one shared format:
         otherwise): a chunk counts as relevant if it overlaps a gold span; graded relevance for nDCG
         is 2 if the chunk contains the whole span and 1 if it contains part of it. Because labels are
         spans, re-chunking never invalidates them.
-  \item \textbf{Frozen splits:} most benchmarks have no development split. For each one, a seeded,
-        stratified 30\% of its questions is \code{dev} and the rest is \code{test}; the ID lists are
+  \item \textbf{Frozen splits:} most benchmarks have no development split. For each one, a seeded 30\%
+        of its questions (stratified by category where the benchmark has categories; a plain seeded
+        split for BEIR) is \code{dev} and the rest is \code{test}; the ID lists are
         committed in \code{eval/splits/}. Tune only on \code{dev}; run \code{test} once to confirm
         decisions.
   \item \textbf{One exception:} the BM25 sanity check (reproducing a published BEIR number) may run
@@ -2166,7 +2179,7 @@ ragkit bench report multihop-rag           # table with confidence intervals vs.
 
 \begin{enumerate}[leftmargin=*]
   \item \textbf{Split before tuning.} Most benchmarks have no development split. Take a fixed random
-        20--30\% (stratified by question type) as \emph{dev} for all tuning and keep the rest as
+        20--30\% (stratified by question type where the benchmark has types) as \emph{dev} for all tuning and keep the rest as
         \emph{test}. Run test only to confirm a decision, never to choose one.
   \item \textbf{Run a baseline ladder}, each step adding one component, on every core benchmark:
         \begin{center}
@@ -2455,7 +2468,7 @@ services:
     environment:
       RAG__VECTOR_STORE__DSN: postgresql://rag:rag@db:5432/rag
       RAG__CACHE__URL: redis://redis:6379/0
-      LLM_API_KEY: ${LLM_API_KEY:-}
+      RAG__LLM__API_KEY: ${RAG__LLM__API_KEY:-}
     volumes: [models:/models, ./deploy/config:/etc/ragkit:ro]
     ports: ["8000:8000"]
     depends_on: { db: { condition: service_healthy } }
@@ -2464,7 +2477,7 @@ services:
     command: ["python", "-m", "ragkit.worker"]
     environment:
       RAG__VECTOR_STORE__DSN: postgresql://rag:rag@db:5432/rag
-      RAG__QUEUE__URL: redis://redis:6379/1
+      RAG__QUEUE__URL: redis://redis:6379/1   # queue settings added in Step 7.1
     volumes: [models:/models, ./data:/data:ro]
   ollama:                       # optional local LLM
     image: ollama/ollama
@@ -2542,7 +2555,7 @@ store for model weights; managed PostgreSQL. Keep this as a stretch goal.
 Kind & What it covers \\
 \midrule
 Unit & Loaders on fixture files; chunker boundaries, overlap, stable IDs; RRF; metric functions checked against hand-computed examples; citation parsing; Cohen's kappa. \\
-Property-based & Chunks never split a block that fits within \code{max\_tokens}; tables keep their header in every part; chunks cover every character of each section; chunk token counts never exceed the limit; RRF output contains each input chunk once; ingestion run twice equals ingestion run once. \\
+Property-based & Chunks never split a block that fits within \code{max\_tokens}; tables keep their header in every part; chunks cover every non-whitespace character of each section; chunk token counts never exceed \code{max\_tokens} except for a keep-together unit (bounded by \code{keep\_together\_max\_tokens}) and flagged; RRF output contains each input chunk once; ingestion run twice equals ingestion run once. \\
 Contract tests & One shared test suite run against \emph{every} \code{VectorStore} and \code{KeywordIndex} adapter (upsert, delete, filter, top-$k$ order). New adapters must pass it --- this is what makes them safely swappable. \\
 Fakes & Deterministic fake \code{Embedder} and \code{LLMClient} for fast pipeline tests without models or network. \\
 Integration & docker-compose stack with pgvector: ingest fixtures, ask questions, check citations and ACL filtering. \\
@@ -2563,7 +2576,8 @@ Load & Concurrent \code{/v1/ask} with a fake LLM to measure the system's own ove
 \begin{lstlisting}[style=tree]
 rag-system/
 |-- README.md
-|-- pyproject.toml                   # extras: server, faiss, pgvector, qdrant, redis, eval
+|-- pyproject.toml                   # extras: server, faiss, pgvector, redis,
+|                                    #   eval, connectors
 |-- CLAUDE.md                        # rules for the coding assistant
 |-- docs/
 |   |-- design/rag_system.pdf        # this document
