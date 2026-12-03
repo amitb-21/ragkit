@@ -79,3 +79,29 @@ document differ, the implementation plan wins.
   corrects the nesting guessed in D11.
 - **Reason:** the PDF extraction lost the indentation; the design's layout is the reference.
   The config hash changed as a result (expected).
+
+## 2026-12-03 (Step 0.3)
+
+### D13. `Section.blocks`
+- **Decision:** `Section` gets a `blocks: Sequence[Block] = ()` field; `Block` is exactly as in
+  design 8.2.
+- **Reason:** design 8.2 says loaders record blocks inside each section and its chunker pseudocode
+  reads `section.blocks`, but the 6.1 `Section` has no such field.
+
+### D14. `Judge` port deferred to Step 4.4
+- **Decision:** `ports.py` has every design port except `Judge`.
+- **Reason:** `Judge` needs `EvalItem` and `Grades`, which belong to `eval/` (Step 2.1). `ports.py`
+  may not depend on `eval/`, and a placeholder type would be a guess.
+
+### D15. ID and hash functions
+- **Decision:** `stable_id(*parts)` is the first 32 hex characters of the SHA-256 of the parts
+  encoded as a JSON list (so part boundaries and str-versus-int are unambiguous).
+  `content_hash(text, metadata)` is the full SHA-256 of text plus metadata. Text normalisation
+  (NFC, whitespace) is done by the loaders in Step 1.1 before hashing.
+- **Reason:** IDs must be identical across runs and machines; Python's `hash()` is salted.
+
+### D16. Fakes register themselves; ports are `runtime_checkable`
+- **Decision:** `FakeEmbedder` registers as `embedder/fake`, `FakeLLM` as `llm/fake`. All ports are
+  `@runtime_checkable`. `ports.py` may import `ragkit.models` (and nothing else from ragkit).
+- **Reason:** lets config-driven tests build fakes through the registry, and lets tests assert
+  that an adapter satisfies its port.

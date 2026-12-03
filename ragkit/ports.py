@@ -1,0 +1,116 @@
+"""Ports: the Protocols every adapter implements (design section 6.2).
+
+Only the standard library, ``typing``, numpy and ``ragkit.models`` may be imported here. Core
+logic depends on these Protocols, never on a concrete adapter.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from typing import Protocol, runtime_checkable
+
+import numpy as np
+
+from ragkit.models import (
+    Chunk,
+    Completion,
+    Document,
+    Filter,
+    Message,
+    Query,
+    ScoredChunk,
+    Verification,
+)
+
+
+@runtime_checkable
+class Loader(Protocol):
+    def can_load(self, path: str, mime: str | None) -> bool: ...
+
+    def load(self, path: str) -> Iterable[Document]: ...
+
+
+@runtime_checkable
+class Chunker(Protocol):
+    def split(self, doc: Document) -> list[Chunk]: ...
+
+
+@runtime_checkable
+class Embedder(Protocol):
+    @property
+    def model_id(self) -> str: ...  # part of cache keys and index versions
+
+    @property
+    def dim(self) -> int: ...
+
+    async def embed_documents(self, texts: Sequence[str]) -> np.ndarray: ...  # (n, dim), unit norm
+
+    async def embed_query(self, text: str) -> np.ndarray: ...  # (dim,)
+
+
+@runtime_checkable
+class VectorStore(Protocol):
+    async def upsert(self, index: str, chunks: Sequence[Chunk], vectors: np.ndarray) -> None: ...
+
+    async def delete_doc(self, index: str, doc_id: str) -> None: ...
+
+    async def search(
+        self, index: str, vector: np.ndarray, k: int, flt: Filter | None = None
+    ) -> list[ScoredChunk]: ...
+
+
+@runtime_checkable
+class KeywordIndex(Protocol):
+    async def upsert(self, index: str, chunks: Sequence[Chunk]) -> None: ...
+
+    async def delete_doc(self, index: str, doc_id: str) -> None: ...
+
+    async def search(
+        self, index: str, text: str, k: int, flt: Filter | None = None
+    ) -> list[ScoredChunk]: ...
+
+
+@runtime_checkable
+class Retriever(Protocol):
+    async def retrieve(self, query: Query, k: int) -> list[ScoredChunk]: ...
+
+
+@runtime_checkable
+class Reranker(Protocol):
+    async def rerank(
+        self, question: str, candidates: Sequence[ScoredChunk], top_n: int
+    ) -> list[ScoredChunk]: ...
+
+
+@runtime_checkable
+class QueryTransformer(Protocol):
+    async def transform(self, question: str) -> list[str]: ...  # one or more search queries
+
+
+@runtime_checkable
+class LLMClient(Protocol):
+    @property
+    def model_id(self) -> str: ...
+
+    async def complete(
+        self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0
+    ) -> Completion: ...
+
+    def stream(
+        self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0
+    ) -> AsyncIterator[str]: ...
+
+
+@runtime_checkable
+class CitationVerifier(Protocol):
+    async def verify(self, answer: str, cited: Mapping[int, Chunk]) -> Verification: ...
+
+
+@runtime_checkable
+class Cache(Protocol):
+    async def get(self, key: str) -> bytes | None: ...
+
+    async def set(self, key: str, value: bytes, ttl_s: int | None = None) -> None: ...
+
+
+# The design's Judge port is added in Step 4.4, once EvalItem and Grades exist (Step 2.1).
