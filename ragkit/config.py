@@ -53,6 +53,7 @@ class ChunkerConfig(_Section):
     tokenizer: str = "BAAI/bge-small-en-v1.5"  # counts chunk sizes; "words" works offline
     max_tokens: int = Field(default=400, gt=0)
     min_tokens: int = Field(default=100, ge=0)
+    merge_small: Literal["siblings", "any"] = "siblings"  # how sections under min_tokens merge
     overlap: Literal["none", "last_block"] = "last_block"
     overlap_tokens: int = Field(default=60, ge=0)  # overlap budget (fixed: window overlap)
     keep_together: list[str] = Field(default_factory=list)  # regexes that start a unit

@@ -183,6 +183,8 @@ def _mutate(value: Any, path: tuple[str, ...]) -> Any:
         return "test" if value != "test" else "dev"
     if path == ("chunker", "overlap"):
         return "none" if value != "none" else "last_block"
+    if path == ("chunker", "merge_small"):
+        return "any" if value != "any" else "siblings"
     if path == ("chunker", "keep_together"):
         return ["Clause"]
     if path == ("chunker", "keep_together_max_tokens"):

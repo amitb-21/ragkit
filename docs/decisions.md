@@ -242,3 +242,14 @@ document differ, the implementation plan wins.
   whitespace and a capital letter or digit. There is no abbreviation handling: "e.g. Section 3"
   splits after "e.g.".
 - **Reason:** simple and predictable. Revisit if benchmark failures point to it.
+
+### D31. Small sections merge with small siblings only (default); old rule kept as "any"
+- **Decision:** `chunker.merge_small` is `siblings` (default) or `any`. In `siblings` mode a
+  section under `min_tokens` merges only with adjacent sibling sections (same parent) that are
+  also under `min_tokens`, combining until `min_tokens` is reached; a small section with no small
+  sibling stays its own chunk, and a large neighbour is never absorbed. `any` is the rule from
+  D26 (merge into the previous same-parent sibling even when it is large, else the next one),
+  kept for a later comparison. The mode is part of chunk ids.
+- **Reason:** on the handbook fixture `any` glued three unrelated subsections (Sick Leave,
+  Bereavement, Holidays) into one chunk because Bereavement merged into a large Sick Leave.
+  Now Bereavement and Holidays merge with each other and Sick Leave stays separate.

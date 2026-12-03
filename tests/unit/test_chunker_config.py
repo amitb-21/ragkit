@@ -31,6 +31,7 @@ def test_base_yaml_has_the_new_chunker_and_embedder_settings() -> None:
     assert cfg.chunker.tokenizer == "BAAI/bge-small-en-v1.5"
     assert cfg.chunker.overlap == "last_block"
     assert cfg.chunker.overlap_tokens == 60
+    assert cfg.chunker.merge_small == "siblings"
     assert cfg.chunker.keep_together == []
     assert cfg.chunker.keep_together_max_tokens is None
     assert cfg.embedder.max_seq_length == 512
@@ -96,3 +97,10 @@ def test_overlap_budget_must_be_smaller_than_max_tokens(tmp_path: Path) -> None:
 def test_max_seq_length_must_be_positive(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"embedder\.max_seq_length"):
         load_yaml(tmp_path, "embedder:\n  max_seq_length: 0\n")
+
+
+def test_merge_small_accepts_only_known_modes(tmp_path: Path) -> None:
+    assert load_yaml(tmp_path, "chunker:\n  merge_small: any\n").chunker.merge_small == "any"
+    with pytest.raises(ConfigError, match=r"chunker\.merge_small"):
+        load_yaml(tmp_path, "chunker:\n  merge_small: everything\n")
+    assert AppConfig().chunker_spec()["merge_small"] == "siblings"

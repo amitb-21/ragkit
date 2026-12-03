@@ -104,6 +104,7 @@ class StructureAwareChunker:
         tokenizer: str | Tokenizer = "BAAI/bge-small-en-v1.5",
         keep_together: Sequence[str] = (),
         keep_together_max_tokens: int = DEFAULT_KEEP_TOGETHER_MAX_TOKENS,
+        merge_small: str = "siblings",
     ) -> None:
         if max_tokens <= 0:
             raise ValueError(f"max_tokens must be positive, got {max_tokens}")
@@ -111,6 +112,8 @@ class StructureAwareChunker:
             raise ValueError(
                 f"min_tokens must be between 0 and max_tokens ({max_tokens}), got {min_tokens}"
             )
+        if merge_small not in ("siblings", "any"):
+            raise ValueError(f"merge_small must be 'siblings' or 'any', got {merge_small!r}")
         if overlap not in ("none", "last_block"):
             raise ValueError(f"overlap must be 'none' or 'last_block', got {overlap!r}")
         if overlap_tokens < 0:
@@ -130,6 +133,7 @@ class StructureAwareChunker:
                 ) from exc
         self._max = max_tokens
         self._min = min_tokens
+        self._merge_small = merge_small
         self._overlap = overlap
         self._overlap_tokens = overlap_tokens
         self._patterns = patterns
@@ -141,6 +145,7 @@ class StructureAwareChunker:
                 self._tok.name,
                 f"max={max_tokens}",
                 f"min={min_tokens}",
+                f"merge={merge_small}",
                 f"overlap={overlap}",
                 f"ot={overlap_tokens}",
                 "kt=" + ";".join(keep_together),
@@ -162,9 +167,38 @@ class StructureAwareChunker:
     # --- sections -------------------------------------------------------------------------
 
     def _group_sections(self, ctx: _Ctx) -> list[list[Section]]:
-        """Merge small sections: into the previous same-parent section, else into the next."""
         sections = ctx.doc.sections
         sizes = [sum(ctx.tokens(b.start, b.end) for b in s.blocks) for s in sections]
+        if self._merge_small == "siblings":
+            return self._group_small_siblings(sections, sizes)
+        return self._group_any(sections, sizes)
+
+    def _group_small_siblings(
+        self, sections: Sequence[Section], sizes: Sequence[int]
+    ) -> list[list[Section]]:
+        """Merge only runs of adjacent sibling sections that are all under ``min_tokens``,
+        combining until ``min_tokens`` is reached. Everything else stays on its own."""
+        groups: list[list[Section]] = []
+        i = 0
+        while i < len(sections):
+            group = [sections[i]]
+            total = sizes[i]
+            i += 1
+            if total < self._min and _parent(group[0].heading_path) is not None:
+                while (
+                    total < self._min
+                    and i < len(sections)
+                    and sizes[i] < self._min
+                    and _same_parent(group, sections[i])
+                ):
+                    group.append(sections[i])
+                    total += sizes[i]
+                    i += 1
+            groups.append(group)
+        return groups
+
+    def _group_any(self, sections: Sequence[Section], sizes: Sequence[int]) -> list[list[Section]]:
+        """Merge a small section into the previous same-parent section, else into the next."""
         groups: list[list[Section]] = []
         totals: list[int] = []
         for section, size in zip(sections, sizes, strict=True):

@@ -100,6 +100,7 @@ def words(text: str) -> int:
     overlap_tokens=st.sampled_from([0, 8, 30, 59]),
     overlap=st.sampled_from(["none", "last_block"]),
     keep=st.booleans(),
+    merge_small=st.sampled_from(["siblings", "any"]),
 )
 def test_structure_aware_guarantees(
     load_md: Callable[[str], Document],
@@ -110,6 +111,7 @@ def test_structure_aware_guarantees(
     overlap_tokens: int,
     overlap: str,
     keep: bool,
+    merge_small: str,
 ) -> None:
     doc = load_md(render(title, sections))
     min_tokens = int(max_tokens * min_ratio)
@@ -120,6 +122,7 @@ def test_structure_aware_guarantees(
             max_tokens=max_tokens,
             min_tokens=min_tokens,
             overlap=overlap,
+            merge_small=merge_small,
             overlap_tokens=overlap_tokens,
             keep_together=[r"Clause \d+"] if keep else [],
             keep_together_max_tokens=KEEP_MAX,
@@ -161,7 +164,10 @@ def test_structure_aware_guarantees(
             assert indexes == list(range(indexes[0], indexes[-1] + 1))
             parents = {doc.sections[i].heading_path[:-1] for i in indexes}
             assert len(parents) == 1 and all(doc.sections[i].heading_path for i in indexes)
-            assert any(section_tokens[i] < min_tokens for i in indexes)
+            if merge_small == "siblings":
+                assert all(section_tokens[i] < min_tokens for i in indexes)
+            else:
+                assert any(section_tokens[i] < min_tokens for i in indexes)
             assert c.heading_path == doc.sections[indexes[0]].heading_path[:-1]
 
     # A block that fits is never split: some chunk contains it whole.

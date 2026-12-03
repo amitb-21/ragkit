@@ -11,7 +11,8 @@ chunker:
   type: structure-aware              # structure-aware | fixed (the baseline)
   tokenizer: BAAI/bge-small-en-v1.5  # counts chunk sizes; "words" counts words, needs no download
   max_tokens: 400                    # max_tokens + 64 must fit embedder.max_seq_length
-  min_tokens: 100                    # smaller sections merge with a sibling under the same parent
+  min_tokens: 100                    # sections under this many tokens may be merged
+  merge_small: siblings              # siblings: only with small adjacent siblings | any: with any sibling
   overlap: last_block                # none | last_block
   overlap_tokens: 60                 # overlap never exceeds this (fixed: window overlap)
   keep_together: []                  # regexes starting units that are never split, e.g. "Clause \d+"

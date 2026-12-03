@@ -17,7 +17,8 @@ class FixedWindowChunker:
     """Windows of ``max_tokens`` tokens, each starting ``max_tokens - overlap_tokens`` after the
     previous one, cut at whitespace so words stay whole. The embedded text is the document
     title plus the chunk (no heading path), so only the *structure* is missing compared with
-    the structure-aware chunker. ``min_tokens``, ``overlap`` and ``keep_together*`` are accepted
+    the structure-aware chunker. ``min_tokens``, ``merge_small``, ``overlap`` and ``keep_together*``
+    are accepted
     (so one config shape drives both chunkers) and ignored.
     """
 
@@ -30,6 +31,7 @@ class FixedWindowChunker:
         tokenizer: str | Tokenizer = "BAAI/bge-small-en-v1.5",
         keep_together: Sequence[str] = (),
         keep_together_max_tokens: int = DEFAULT_KEEP_TOGETHER_MAX_TOKENS,
+        merge_small: str = "siblings",
     ) -> None:
         if max_tokens <= 0:
             raise ValueError(f"max_tokens must be positive, got {max_tokens}")

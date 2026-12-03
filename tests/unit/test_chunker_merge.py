@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
+
+import pytest
 
 from ragkit.ingest.chunkers.structure_aware import StructureAwareChunker
 from ragkit.models import Chunk, Document
@@ -14,6 +17,7 @@ def chunker(**kw: object) -> StructureAwareChunker:
         "max_tokens": 200,
         "min_tokens": 50,
         "overlap": "none",
+        "merge_small": "any",  # these tests describe the "any" mode; "siblings" is tested below
     }
     params.update(kw)
     return StructureAwareChunker(**params)  # type: ignore[arg-type]
@@ -121,3 +125,104 @@ def test_merged_groups_still_respect_max_tokens(
     assert all(c.metadata["tokens"] <= 200 for c in chunks)
     assert all(c.heading_path == ("P",) for c in chunks)
     assert chunks[1].text.startswith("### S")  # its heading line travels with it
+
+
+# --- merge_small = "siblings" (the default) ---------------------------------------------------
+
+
+def siblings(**kw: object) -> StructureAwareChunker:
+    return chunker(merge_small="siblings", **kw)
+
+
+def test_siblings_is_the_default_mode() -> None:
+    default = StructureAwareChunker(tokenizer="words")
+    assert default._merge_small == "siblings"
+
+
+def test_two_small_siblings_merge_together_and_a_large_neighbour_stays_separate(
+    load_md: Callable[[str], Document], gen: type
+) -> None:
+    text = (
+        f"## P\n\n### Big\n\n{gen.words(80, 'g')}\n\n### Bereavement\n\n{gen.words(20, 'b')}\n\n"
+        f"### Holidays\n\n{gen.words(5, 'h')}\n"
+    )
+    chunks = siblings().split(load_md(text))
+    assert paths(chunks) == [("P", "Big"), ("P",)]
+    assert "### Bereavement" in chunks[1].text and "### Holidays" in chunks[1].text
+    assert "### Big" not in chunks[1].text
+
+
+def test_a_small_section_with_no_small_sibling_stays_its_own_chunk(
+    load_md: Callable[[str], Document], gen: type
+) -> None:
+    text = (
+        f"## P\n\n### A\n\n{gen.words(60, 'a')}\n\n### S\n\nsmall bit here ok.\n\n"
+        f"### B\n\n{gen.words(60, 'b')}\n"
+    )
+    chunks = siblings().split(load_md(text))
+    assert paths(chunks) == [("P", "A"), ("P", "S"), ("P", "B")]
+
+
+def test_small_siblings_combine_only_until_the_minimum_is_reached(
+    load_md: Callable[[str], Document], gen: type
+) -> None:
+    parts = "\n\n".join(f"### H{k}\n\n{gen.words(20, f'h{k}w')}" for k in range(1, 6))
+    chunks = siblings().split(load_md(f"## P\n\n{parts}\n"))
+    assert len(chunks) == 2  # H1+H2+H3 reach 66 >= 50; H4+H5 stay below it
+    assert all(f"### H{k}" in chunks[0].text for k in (1, 2, 3))
+    assert "### H4" in chunks[1].text and "### H5" in chunks[1].text
+    assert chunks[1].heading_path == ("P",)
+
+
+def test_small_siblings_separated_by_a_large_section_do_not_merge(
+    load_md: Callable[[str], Document], gen: type
+) -> None:
+    text = (
+        f"## P\n\n### S1\n\nsmall bit here ok.\n\n### Big\n\n{gen.words(80, 'g')}\n\n"
+        f"### S2\n\nanother small bit.\n"
+    )
+    assert paths(siblings().split(load_md(text))) == [("P", "S1"), ("P", "Big"), ("P", "S2")]
+
+
+def test_small_siblings_separated_by_a_nested_section_do_not_merge(
+    load_md: Callable[[str], Document], gen: type
+) -> None:
+    text = (
+        f"## P\n\n### S1\n\nsmall bit here ok.\n\n#### Deep\n\n{gen.words(10, 'd')}\n\n"
+        f"### S2\n\nanother small bit.\n"
+    )
+    chunks = siblings().split(load_md(text))
+    assert paths(chunks) == [("P", "S1"), ("P", "S1", "Deep"), ("P", "S2")]
+
+
+def test_on_the_handbook_bereavement_and_holidays_merge_and_sick_leave_stays_apart(
+    docs_dir: Path, load_md: Callable[[str], Document]
+) -> None:
+    doc = load_md((docs_dir / "handbook.md").read_text(encoding="utf-8"))
+    chunks = StructureAwareChunker(tokenizer="words").split(doc)
+    assert paths(chunks) == [
+        (),
+        ("Leave Policy",),
+        ("Leave Policy", "Sick Leave"),
+        ("Leave Policy",),  # Bereavement Leave + Holidays
+        ("Remote Work",),
+    ]
+    merged = chunks[3]
+    assert merged.text.startswith("### Bereavement Leave")
+    assert "### Holidays" in merged.text
+    assert "Sick leave" not in merged.text
+    assert "medical certificate" in chunks[2].text
+
+
+def test_any_and_siblings_differ_on_the_same_document(
+    load_md: Callable[[str], Document], gen: type
+) -> None:
+    text = f"## P\n\n### A\n\n{gen.words(60, 'a')}\n\n### S\n\nsmall bit here ok.\n"
+    doc = load_md(text)
+    assert len(chunker(merge_small="any").split(doc)) == 1
+    assert len(chunker(merge_small="siblings").split(doc)) == 2
+
+
+def test_invalid_merge_small_is_rejected() -> None:
+    with pytest.raises(ValueError, match="merge_small"):
+        chunker(merge_small="everything")
