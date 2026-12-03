@@ -28,6 +28,7 @@ class Section:
     start: int
     end: int
     blocks: Sequence[Block] = ()  # filled by the loaders
+    heading_start: int = -1  # offset of the heading line in Document.text, -1 if there is none
 
 
 @dataclass(frozen=True)

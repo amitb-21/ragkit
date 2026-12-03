@@ -66,3 +66,8 @@ def test_registered_and_satisfies_the_loader_port() -> None:
     made = registry.create("loader", {"type": "plaintext"})
     assert isinstance(made, PlainTextLoader)
     assert isinstance(made, Loader)
+
+
+def test_plaintext_sections_have_no_heading_line() -> None:
+    doc = plaintext_document("d", "Some text.")
+    assert [s.heading_start for s in doc.sections] == [-1]

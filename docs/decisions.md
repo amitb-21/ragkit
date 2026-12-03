@@ -159,3 +159,86 @@ document differ, the implementation plan wins.
   `page_numbers()` returns both pages for it. Pages with no text are never bridged.
 - **Reason:** the chunkers must not cut a paragraph in two just because a page ended (design 8.2,
   rule 2). A capital letter or a finished sentence is treated as a new paragraph.
+
+## 2026-12-03 (Step 1.2)
+
+### D23. Token counting
+- **Decision:** a `Tokenizer` port (`name`, `offsets`, `count`). `words` counts whitespace-separated
+  words (offline; unit tests and `--tokenizer words`). Any other name is a HuggingFace id or a local
+  `tokenizer.json`, loaded with the `tokenizers` library (the first use of an id downloads about
+  700 KB). Counts exclude `[CLS]`/`[SEP]` and truncation is switched off, so a chunk's real
+  length is measured. `base.yaml` defaults to `BAAI/bge-small-en-v1.5`. The tokenizer name is
+  part of every chunk id.
+- **Reason:** chunk sizes must be measured the way the embedder will see them; unit tests must not
+  download anything, so the HuggingFace adapter is tested with a tiny committed tokenizer file
+  and only one `@slow` test uses the real model.
+
+### D24. What the size limits bound
+- **Decision:** `max_tokens` bounds the chunk text only, not the `title > heading` header. The
+  chunker raises an error if the header alone exceeds a quarter of `max_tokens`. At config load,
+  `chunker.max_tokens + 64` must not exceed `embedder.max_seq_length` (512 for bge-small; stored
+  next to the model in the config), and `keep_together_max_tokens` defaults to
+  `max_seq_length - 64` and may not exceed it.
+- **Reason:** bge silently truncates longer input, so an oversized chunk would be embedded from
+  its start only. 64 tokens is the allowance for the header.
+
+### D25. Overlap rule
+- **Decision:** applies only between consecutive chunks of one section (or one merged group).
+  The source is the previous chunk's last block, and only if it is a plain paragraph (lists,
+  tables, code, split blocks and keep-together units give none). The overlap is the whole
+  paragraph if it has at most `overlap_tokens` (default 60) tokens; otherwise its last two
+  sentences if they fit that budget; otherwise its last sentence if that fits; otherwise
+  nothing. It is dropped if it would push the new chunk over `max_tokens`, and it counts toward
+  `max_tokens`. `overlap: none` disables it. A paragraph split for being oversize repeats one
+  sentence between parts, under the same cap. Each chunk records `metadata["overlap_tokens"]`.
+- **Reason:** design 8.2 says "last paragraph if short, else last two sentences"; the cap makes
+  "never more than `overlap_tokens`" true in every case.
+
+### D26. Small sections and merged chunks
+- **Decision:** a section under `min_tokens` merges into the previous section if that one is an
+  adjacent sibling (same parent heading), else into the next adjacent sibling, repeating until
+  large enough. Never across a deeper nested section; the preface and top-level intros without
+  a same-parent neighbour stay small chunks. A merged chunk's `heading_path` is the shared parent
+  and its text keeps each sub-section's heading line (`Section.heading_start`, a new field), as
+  long as that line fits within `max_tokens`. Note the effect: on the handbook fixture the
+  25-token Bereavement and 5-token Holidays sections both merge into Sick Leave, because the
+  previous sibling is preferred even when it is already large.
+- **Reason:** design 8.2 (no tiny chunks, citations stay precise). To revisit if measurements show
+  merged chunks hurt retrieval.
+
+### D27. Splitting oversize blocks
+- **Decision:** paragraph: sentence packing, then a token-boundary cut for a single sentence that
+  is still too long (`hard_split`). List: between top-level items, lead-in repeated on later
+  parts; the part budget reserves room for the lead-in so it can share a chunk with part one.
+  Table: by rows, header and separator repeated on later parts. Code: at blank lines, then
+  between lines, then a token-boundary cut. A part with a repeated prefix is flagged
+  `repeated_prefix` and is the only chunk whose text is not an exact slice of the document.
+- **Reason:** design 8.2; only keep-together units may exceed `max_tokens`.
+
+### D28. Keep-together units
+- **Decision:** `chunker.keep_together` is a list of regexes (validated at config load). A block
+  whose text starts with a match begins a unit that runs through the following blocks of the same
+  section until the next matching block. A unit up to `max_tokens` packs like a block; one up to
+  `keep_together_max_tokens` is its own chunk flagged `oversize_unit`; a larger one splits only at
+  block boundaries, flagged `oversize_unit_split` (a single block that is itself too big is split
+  by the rules in D27).
+- **Reason:** a legal clause or definition must not be cut in two, but an unbounded unit would
+  swallow the rest of its section and exceed the embedder's limit.
+
+### D29. Chunk metadata, ids and the fixed baseline
+- **Decision:** chunks copy the document metadata except the page list, add `pages` (from
+  `page_numbers`) when the document has pages, and `tokens`, `overlap_tokens` and flags.
+  `chunk_id = stable_id(doc_id, chunker settings and tokenizer, start, end)`. `embed_text` is
+  `header + blank line + text`. The fixed chunker windows the whole text (`max_tokens`, overlap
+  `overlap_tokens`), cuts at whitespace so words stay whole (the overlap can therefore exceed the
+  setting by a few tokens), and embeds `title + text` with no heading path. Both chunkers accept
+  the same config fields and ignore those that do not apply. The coverage property is stated for
+  non-whitespace characters, because the blank lines between blocks are in no chunk.
+- **Reason:** one config shape for both chunkers; the baseline keeps the title (design 14.3: a
+  cheap win, and BEIR needs it) so that only structure differs in the comparison.
+
+### D30. Known limitation: sentence splitting
+- **Decision:** sentences split at `. ! ?` (plus closing quotes or brackets) followed by
+  whitespace and a capital letter or digit. There is no abbreviation handling: "e.g. Section 3"
+  splits after "e.g.".
+- **Reason:** simple and predictable. Revisit if benchmark failures point to it.

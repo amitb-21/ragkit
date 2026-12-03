@@ -181,6 +181,12 @@ def _leaf_paths(data: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]
 def _mutate(value: Any, path: tuple[str, ...]) -> Any:
     if path == ("eval", "split"):
         return "test" if value != "test" else "dev"
+    if path == ("chunker", "overlap"):
+        return "none" if value != "none" else "last_block"
+    if path == ("chunker", "keep_together"):
+        return ["Clause"]
+    if path == ("chunker", "keep_together_max_tokens"):
+        return 448
     if isinstance(value, bool):
         return not value
     if isinstance(value, int):

@@ -31,6 +31,11 @@ def _assert_valid_document(doc: Document) -> None:
     for section in doc.sections:
         assert 0 <= section.start <= section.end <= len(text), section
         assert section.start >= previous_end, "sections overlap or are out of order"
+        if section.heading_start >= 0:
+            assert previous_end <= section.heading_start <= section.start
+            assert section.start == section.heading_start or (
+                text[section.heading_start : section.start].strip() != ""
+            ), "heading line is empty"
         previous_end = section.end
         cursor = section.start
         leftover: list[str] = []
@@ -51,3 +56,44 @@ def _assert_valid_document(doc: Document) -> None:
 @pytest.fixture
 def assert_valid_document() -> Callable[[Document], None]:
     return _assert_valid_document
+
+
+@pytest.fixture
+def load_md(tmp_path: Path) -> Callable[[str], Document]:
+    """Parse Markdown text with the real loader (so spans and sections are exactly as in use)."""
+    from ragkit.ingest.loaders.markdown import MarkdownLoader
+
+    counter = iter(range(1_000_000))
+
+    def _load(text: str) -> Document:
+        path = tmp_path / f"doc{next(counter)}.md"
+        path.write_text(text, encoding="utf-8", newline="")
+        (doc,) = list(MarkdownLoader().load(str(path)))
+        return doc
+
+    return _load
+
+
+class TextGen:
+    """Builds text whose size in ``words`` tokens is known exactly."""
+
+    @staticmethod
+    def sentence(tag: str, n: int = 10) -> str:
+        """``n`` word-tokens: the tag (capitalised), n-2 filler words and a final 'end.'"""
+        assert tag[:1].isupper() and n >= 3
+        return f"{tag} " + " ".join(["x"] * (n - 2)) + " end."
+
+    @classmethod
+    def para(cls, tag: str, sentences: int, n: int = 10) -> str:
+        """``sentences`` sentences of ``n`` tokens each, tagged ``{tag}s1``, ``{tag}s2``, ..."""
+        return " ".join(cls.sentence(f"{tag}s{k}", n) for k in range(1, sentences + 1))
+
+    @staticmethod
+    def words(count: int, tag: str = "w") -> str:
+        """``count`` distinct words with no punctuation (one long unpunctuated 'sentence')."""
+        return " ".join(f"{tag}{i}" for i in range(1, count + 1))
+
+
+@pytest.fixture
+def gen() -> type[TextGen]:
+    return TextGen

@@ -7,13 +7,22 @@ collection: docs          # bump index_version when the embedder or chunker chan
 index_version: v1
 
 loaders: [{ type: markdown }, { type: html }, { type: pdf }]
-chunker: { type: structure-aware, max_tokens: 400, min_tokens: 100, overlap: last_block }
+chunker:
+  type: structure-aware              # structure-aware | fixed (the baseline)
+  tokenizer: BAAI/bge-small-en-v1.5  # counts chunk sizes; "words" counts words, needs no download
+  max_tokens: 400                    # max_tokens + 64 must fit embedder.max_seq_length
+  min_tokens: 100                    # smaller sections merge with a sibling under the same parent
+  overlap: last_block                # none | last_block
+  overlap_tokens: 60                 # overlap never exceeds this (fixed: window overlap)
+  keep_together: []                  # regexes starting units that are never split, e.g. "Clause \d+"
+  keep_together_max_tokens: null     # null: embedder.max_seq_length - 64
 
 embedder:                 # sentence-transformers | openai-compatible
   type: sentence-transformers
   model: BAAI/bge-small-en-v1.5
   batch_size: 64
   device: cpu
+  max_seq_length: 512                # bge-small truncates longer input silently
 
 vector_store: { type: faiss }        # faiss | pgvector (dsn from RAG__VECTOR_STORE__DSN)
 keyword_index: { type: bm25 }        # bm25 | postgres-fts

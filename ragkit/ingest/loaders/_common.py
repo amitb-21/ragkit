@@ -19,6 +19,7 @@ class Heading:
 
     level: int
     text: str
+    start: int = -1  # offset of the heading line in the document text
 
 
 type Event = Heading | Block
@@ -99,13 +100,20 @@ def sections_from_events(
     stack: list[tuple[int, str]] = []
     path: tuple[str, ...] = ()
     blocks: list[Block] = []
+    heading_start = -1
     seen_heading = False
 
     def close() -> None:
         if blocks:
             with_lead_ins = _with_lead_ins(text, blocks)
             sections.append(
-                Section(path, with_lead_ins[0].start, with_lead_ins[-1].end, with_lead_ins)
+                Section(
+                    path,
+                    with_lead_ins[0].start,
+                    with_lead_ins[-1].end,
+                    with_lead_ins,
+                    heading_start,
+                )
             )
 
     for event in events:
@@ -119,6 +127,7 @@ def sections_from_events(
                     stack.pop()
                 stack.append((event.level, event.text))
             path = tuple(name for _, name in stack)
+            heading_start = event.start
         else:
             blocks.append(event)
     close()

@@ -9,12 +9,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import types
 from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 
@@ -35,17 +44,40 @@ class LoaderConfig(_Section):
     type: str
 
 
+# Room left for the "title > heading path" header that is embedded together with a chunk.
+HEADER_ALLOWANCE_TOKENS = 64
+
+
 class ChunkerConfig(_Section):
-    type: str = "structure-aware"
+    type: str = "structure-aware"  # structure-aware | fixed
+    tokenizer: str = "BAAI/bge-small-en-v1.5"  # counts chunk sizes; "words" works offline
     max_tokens: int = Field(default=400, gt=0)
     min_tokens: int = Field(default=100, ge=0)
-    overlap: str = "last_block"
+    overlap: Literal["none", "last_block"] = "last_block"
+    overlap_tokens: int = Field(default=60, ge=0)  # overlap budget (fixed: window overlap)
+    keep_together: list[str] = Field(default_factory=list)  # regexes that start a unit
+    keep_together_max_tokens: int | None = Field(default=None, gt=0)  # None: embedder max - 64
+
+    @field_validator("keep_together")
+    @classmethod
+    def _patterns_compile(cls, patterns: list[str]) -> list[str]:
+        for pattern in patterns:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"invalid regular expression {pattern!r}: {exc}") from exc
+        return patterns
 
     @model_validator(mode="after")
-    def _min_not_above_max(self) -> ChunkerConfig:
+    def _sizes_are_consistent(self) -> ChunkerConfig:
         if self.min_tokens > self.max_tokens:
             raise ValueError(
                 f"min_tokens ({self.min_tokens}) must not exceed max_tokens ({self.max_tokens})"
+            )
+        if self.overlap_tokens >= self.max_tokens:
+            raise ValueError(
+                f"overlap_tokens ({self.overlap_tokens}) must be smaller than "
+                f"max_tokens ({self.max_tokens})"
             )
         return self
 
@@ -55,6 +87,7 @@ class EmbedderConfig(_Section):
     model: str = "BAAI/bge-small-en-v1.5"
     batch_size: int = Field(default=64, gt=0)
     device: str = "cpu"
+    max_seq_length: int = Field(default=512, gt=0)  # longer input is silently truncated
     api_key: SecretStr | None = _secret()
 
 
@@ -158,6 +191,41 @@ class AppConfig(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         # Environment wins over the YAML values passed in as init arguments.
         return (env_settings, init_settings)
+
+    @model_validator(mode="after")
+    def _chunks_fit_the_embedder(self) -> AppConfig:
+        limit = self.embedder.max_seq_length
+        model = self.embedder.model
+        room = limit - HEADER_ALLOWANCE_TOKENS
+        if self.chunker.max_tokens > room:
+            raise ValueError(
+                f"chunker.max_tokens ({self.chunker.max_tokens}) + {HEADER_ALLOWANCE_TOKENS} "
+                f"exceeds the embedder's max sequence length ({limit}, set by "
+                f"embedder.max_seq_length for {model}); longer input is silently truncated, so "
+                f"a chunk's embedding would cover only its start"
+            )
+        keep = self.chunker.keep_together_max_tokens
+        if keep is not None:
+            if keep > room:
+                raise ValueError(
+                    f"chunker.keep_together_max_tokens ({keep}) + {HEADER_ALLOWANCE_TOKENS} "
+                    f"exceeds the embedder's max sequence length ({limit})"
+                )
+            if keep < self.chunker.max_tokens:
+                raise ValueError(
+                    f"chunker.keep_together_max_tokens ({keep}) must be at least "
+                    f"chunker.max_tokens ({self.chunker.max_tokens})"
+                )
+        return self
+
+    def chunker_spec(self) -> dict[str, Any]:
+        """The chunker settings as a registry spec, with the keep-together cap resolved."""
+        spec: dict[str, Any] = self.chunker.model_dump()
+        if spec["keep_together_max_tokens"] is None:
+            spec["keep_together_max_tokens"] = (
+                self.embedder.max_seq_length - HEADER_ALLOWANCE_TOKENS
+            )
+        return spec
 
     def config_hash(self) -> str:
         """SHA-256 of the canonical JSON of all non-secret values (secrets are excluded)."""

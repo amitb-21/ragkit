@@ -152,3 +152,8 @@ def test_an_unfinished_line_followed_by_a_capital_is_not_merged(docs_dir: Path) 
     texts = paragraphs(doc)
     assert "See the annex for details" in texts
     assert "Annex A lists the approved hotels." in texts
+
+
+def test_pdf_sections_have_no_heading_line(docs_dir: Path) -> None:
+    doc = load_one(docs_dir / "expenses.pdf")
+    assert [s.heading_start for s in doc.sections] == [-1]

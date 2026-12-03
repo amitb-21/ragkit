@@ -145,7 +145,9 @@ def _scan(body: str) -> list[Event]:
             events.append(block("code", i, last))
             i = last + 1
         elif heading:
-            events.append(Heading(len(heading.group(1)), heading.group(2).strip()))
+            events.append(
+                Heading(len(heading.group(1)), heading.group(2).strip(), starts[i] + indent(i))
+            )
             i += 1
         elif is_table_start(i):
             j = i + 2

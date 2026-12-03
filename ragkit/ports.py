@@ -36,6 +36,18 @@ class Chunker(Protocol):
 
 
 @runtime_checkable
+class Tokenizer(Protocol):
+    """Counts tokens the way the embedder will, so chunk sizes are real."""
+
+    @property
+    def name(self) -> str: ...  # part of chunk IDs, so a different tokenizer gives new IDs
+
+    def offsets(self, text: str) -> list[tuple[int, int]]: ...  # (start, end) char span per token
+
+    def count(self, text: str) -> int: ...  # special tokens such as [CLS]/[SEP] are not counted
+
+
+@runtime_checkable
 class Embedder(Protocol):
     @property
     def model_id(self) -> str: ...  # part of cache keys and index versions

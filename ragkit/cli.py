@@ -9,8 +9,12 @@ from typing import Annotated
 
 import typer
 
+from ragkit import registry
+from ragkit.config import load_config
+from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.loaders import load_path
-from ragkit.models import Document
+from ragkit.models import Chunk, Document
+from ragkit.ports import Chunker
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="ragkit command line.")
 
@@ -51,6 +55,63 @@ def debug_load(
     try:
         for doc in load_path(path):
             _print_tree(doc)
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+_FLAGS = ("hard_split", "repeated_prefix", "oversize_unit", "oversize_unit_split")
+
+
+def _print_chunk(index: int, chunk: Chunk) -> None:
+    meta = chunk.metadata
+    parts = [f"#{index}", f"tokens={meta['tokens']}"]
+    if meta.get("overlap_tokens"):
+        parts.append(f"overlap={meta['overlap_tokens']}")
+    parts.append(f"path={' > '.join(chunk.heading_path)!r}")
+    parts.append(f"span=[{chunk.start}:{chunk.end}]")
+    if "pages" in meta:
+        parts.append(f"pages={meta['pages']}")
+    flags = [flag for flag in _FLAGS if meta.get(flag)]
+    if flags:
+        parts.append(f"flags={flags}")
+    typer.echo("  " + " ".join(parts) + f" {_snippet(chunk.text, 60)!r}")
+
+
+@app.command("debug-chunk")
+def debug_chunk(
+    path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="File to chunk.")],
+    chunker: Annotated[
+        str, typer.Option("--chunker", help="Chunker type: structure-aware or fixed.")
+    ] = "structure-aware",
+    max_tokens: Annotated[int | None, typer.Option("--max-tokens")] = None,
+    min_tokens: Annotated[int | None, typer.Option("--min-tokens")] = None,
+    tokenizer: Annotated[
+        str | None,
+        typer.Option(
+            "--tokenizer", help="Token counter (default: the config's; 'words' is offline)."
+        ),
+    ] = None,
+) -> None:
+    """Load a document, chunk it, and print every chunk with its token count and heading path."""
+    spec = load_config().chunker_spec()
+    spec["type"] = chunker
+    if max_tokens is not None:
+        spec["max_tokens"] = max_tokens
+    if min_tokens is not None:
+        spec["min_tokens"] = min_tokens
+    if tokenizer is not None:
+        spec["tokenizer"] = tokenizer
+    try:
+        built: Chunker = registry.create("chunker", spec)
+        for doc in load_path(path):
+            chunks = built.split(doc)
+            typer.echo(
+                f"{doc.doc_id}  chunker={chunker} tokenizer={spec['tokenizer']} "
+                f"max_tokens={spec['max_tokens']} chunks={len(chunks)}"
+            )
+            for index, chunk in enumerate(chunks):
+                _print_chunk(index, chunk)
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

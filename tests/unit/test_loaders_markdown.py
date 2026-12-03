@@ -222,3 +222,21 @@ def test_registered_and_satisfies_the_loader_port() -> None:
     made = registry.create("loader", {"type": "markdown"})
     assert isinstance(made, MarkdownLoader)
     assert isinstance(made, Loader)
+
+
+def test_sections_record_where_their_heading_line_starts(docs_dir: Path) -> None:
+    doc = load_one(docs_dir / "handbook.md")
+    by_path = {s.heading_path: s for s in doc.sections}
+    sick = by_path[("Leave Policy", "Sick Leave")]
+    assert doc.text[sick.heading_start :].startswith("### Sick Leave\n\n")
+    assert sick.heading_start < sick.start
+    assert doc.text[sick.heading_start : sick.start].strip() == "### Sick Leave"
+    assert by_path[()].heading_start == 0  # the title line "# HR Handbook" opens that section
+    assert doc.text[: by_path[()].start].strip() == "# HR Handbook"
+
+
+def test_text_before_any_heading_has_no_heading_start(tmp_path: Path) -> None:
+    doc = load_text(tmp_path, "Intro words here.\n\n## A\n\nBody.\n")
+    assert doc.sections[0].heading_path == ()
+    assert doc.sections[0].heading_start == -1
+    assert doc.sections[1].heading_start == doc.text.index("## A")

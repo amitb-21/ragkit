@@ -109,8 +109,8 @@ class _Extractor:
     def add_heading(self, level: int, raw: str) -> None:
         text = _collapse(raw)
         if text:
-            self._append(text)
-            self.events.append(Heading(level, text))
+            start, _ = self._append(text)
+            self.events.append(Heading(level, text, start))
 
     def list_lines(self, node: LexborNode, depth: int) -> list[str]:
         ordered = node.tag == "ol"

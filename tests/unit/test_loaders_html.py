@@ -173,3 +173,11 @@ def test_registered_and_satisfies_the_loader_port() -> None:
     made = registry.create("loader", {"type": "html"})
     assert isinstance(made, HtmlLoader)
     assert isinstance(made, Loader)
+
+
+def test_sections_record_where_their_heading_text_starts(docs_dir: Path) -> None:
+    doc = load_one(docs_dir / "remote-work.html")
+    by_path = {s.heading_path: s for s in doc.sections}
+    equipment = by_path[("Eligibility", "Equipment")]
+    assert doc.text[equipment.heading_start : equipment.start].strip() == "Equipment"
+    assert by_path[()].heading_start == 0  # the h1 title opens the first section

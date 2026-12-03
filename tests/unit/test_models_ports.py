@@ -96,6 +96,7 @@ def test_section_can_carry_its_blocks() -> None:
     section = Section(heading_path=("Leave", "Sick"), start=0, end=5, blocks=(block,))
     assert section.blocks == (block,)
     assert Section(("A",), 0, 1).blocks == ()
+    assert Section(("A",), 0, 1).heading_start == -1  # no heading line known
 
 
 def test_document_and_chunk_defaults() -> None:

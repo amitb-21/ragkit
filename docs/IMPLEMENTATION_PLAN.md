@@ -339,7 +339,9 @@ change.
 - **Goal:** both chunkers from §8.2, so their difference can be measured later.
 - **Design:** §8.2 Chunking (all of it), §14.3 chunking evidence.
 - **Build:** `ragkit/tokenize.py`, `ragkit/ingest/chunkers/fixed.py`,
-  `ragkit/ingest/chunkers/structure_aware.py`; add the `debug-chunk` command to `ragkit/cli.py`.
+  `ragkit/ingest/chunkers/structure_aware.py` (helpers `_text.py`, `_common.py`); add the
+  `debug-chunk` command to `ragkit/cli.py`; `Section.heading_start`; chunker settings in
+  `config.py` (see decisions D23-D30). Unit tests use the `words` tokenizer and never download.
 - **Tests first (unit):**
   - the worked example from §8.2: the "Sick Leave" section packs into chunks ending at paragraph
     ends; the 8-word "Holidays" section is merged with its neighbour;
