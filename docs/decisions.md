@@ -305,3 +305,50 @@ document differ, the implementation plan wins.
 - **Decision:** the optional `openai_compat.py` embedder is not built; `embedder.type` accepts
   `sentence-transformers` and `fake`.
 - **Reason:** optional in the plan; no step needs it yet.
+
+## 2026-12-03 (Step 1.4)
+
+### D38. The first upsert binds the embedder (VectorStore port change)
+- **Decision:** `VectorStore.upsert(index, chunks, vectors, *, embedder)` takes the embedder's
+  fingerprint as a required keyword. The first upsert into an index binds it (through
+  `IndexMetaStore`); a later upsert with a different fingerprint raises `EmbedderMismatchError`
+  ("re-index") and adds nothing. Vectors must have `embedder.dim` columns. The port also gets
+  `save()` (persist pending changes; a no-op for databases). The query-side check stays in
+  step 1.6, where the pipeline has the embedder.
+- **Reason:** the check belongs on the add path of every store, not in each caller. This differs
+  from design 6.2, which still shows `upsert(index, chunks, vectors)` and no `save()`.
+
+### D39. Filter semantics
+- **Decision:** `Filter.equals` needs the key present and equal; `Filter.any_of` needs the key present
+  and, for a list value, any element among the options (a scalar must be one of them). A missing
+  key, an empty list or an empty options list never matches, so an ACL filter is closed by
+  default. `equals` and `any_of` combine with AND. One function (`stores/filters.py`) decides this
+  for every store.
+- **Reason:** a chunk with no ACL must never be returned to a user who filters on groups.
+
+### D40. FAISS store: layout, exact filtering, recovery
+- **Decision:** one `IndexIDMap` over `IndexFlatIP` per index, in `<index>.faiss` (index names are
+  percent-encoded) under `vector_store.path` (default `data/indexes`, git-ignored), next to
+  `metadata.sqlite` (chunk text and metadata, joined by integer IDs that are never reused) and
+  `index-meta.sqlite`. Filters run inside the FAISS search through an ID selector, so a selective
+  filter still returns `k` results; this replaces the over-fetch-and-post-filter described in
+  design 10.1. A replaced chunk gets a new ID (old vector removed, new one added). `save()` writes
+  the FAISS files atomically; SQLite commits at once. On opening, whichever side lacks its partner
+  is dropped (rows without vectors, vectors without rows), so a crash never leaves the store
+  inconsistent; changes after the last `save()` may be lost and ingestion is rerun to repair.
+- **Reason:** exact results (the Done-when check against brute force) and safe recovery.
+
+### D41. Memory store, validation and defaults
+- **Decision:** `MemoryVectorStore` is the numpy brute-force reference; given a `directory` it
+  persists like FAISS (`vectors.npz` plus the same SQLite files), otherwise it is in-memory only,
+  and the config's `path` never reaches it. Both stores reject: vectors that are not 2-D, a row
+  count different from the chunk count, the wrong dimension, NaN or infinity, a repeated
+  `chunk_id` in one call, `k <= 0` and a query that is not a vector of the index's dimension. An
+  empty upsert does nothing and binds nothing; searching an unknown index returns `[]`.
+- **Reason:** one contract suite (49 tests, run for both stores) defines what a store must do.
+
+### D42. Config and factory
+- **Decision:** `vector_store` gains `path` (default `data/indexes`). `EmbedderConfig.fingerprint`
+  gives the fingerprint of a configured embedder. `build_vector_store(config)` selects the store
+  by name through the registry and passes only the settings the adapter takes.
+- **Reason:** the pipeline (step 1.6) needs both to wire the store and the embedder together.

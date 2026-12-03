@@ -38,7 +38,7 @@ collections: {}                      # per-collection overrides, e.g.:
   # legal-docs:
   #   embedder: { preset: bge-base-en-v1.5 }
 
-vector_store: { type: faiss }        # faiss | pgvector (dsn from RAG__VECTOR_STORE__DSN)
+vector_store: { type: faiss, path: data/indexes }   # faiss | memory | pgvector (DSN from env)
 keyword_index: { type: bm25 }        # bm25 | postgres-fts
 
 retrieval:

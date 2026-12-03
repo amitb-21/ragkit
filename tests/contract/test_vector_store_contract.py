@@ -1,0 +1,468 @@
+"""One contract suite, run against every VectorStore: what any store must do (design 22).
+
+Add a store to ``FACTORIES`` and it must pass everything here before it can be swapped in.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from ragkit.models import Chunk, EmbedderFingerprint, Filter
+from ragkit.ports import VectorStore
+from ragkit.stores.index_meta import EmbedderMismatchError
+from ragkit.stores.vector.faiss_store import FaissVectorStore
+from ragkit.stores.vector.memory_store import MemoryVectorStore
+
+DIM = 16
+FP = EmbedderFingerprint("test-model", DIM)
+INDEX = "docs@v1"
+
+FACTORIES: dict[str, Callable[[Path], VectorStore]] = {
+    "memory": lambda path: MemoryVectorStore(directory=path),
+    "faiss": lambda path: FaissVectorStore(path=path),
+}
+
+
+@pytest.fixture(params=sorted(FACTORIES))
+def open_store(request: pytest.FixtureRequest, tmp_path: Path) -> Callable[[], VectorStore]:
+    """Opens (or reopens) the store at one directory, like restarting the process."""
+    factory = FACTORIES[request.param]
+    return lambda: factory(tmp_path / "store")
+
+
+def unit_vectors(n: int, dim: int = DIM, seed: int = 0) -> np.ndarray:
+    x = np.random.default_rng(seed).normal(size=(n, dim)).astype(np.float32)
+    return x / np.linalg.norm(x, axis=1, keepdims=True)
+
+
+def make_chunks(n: int, prefix: str = "c", doc_size: int = 3, **metadata: Any) -> list[Chunk]:
+    return [
+        Chunk(
+            chunk_id=f"{prefix}{i}",
+            doc_id=f"{prefix}-doc{i // doc_size}",
+            text=f"text of {prefix}{i}",
+            embed_text=f"Title > text of {prefix}{i}",
+            start=i * 10,
+            end=i * 10 + 9,
+            heading_path=("Leave Policy", "Sick Leave"),
+            metadata={"source": f"{prefix}.md", "n": i, **metadata},
+        )
+        for i in range(n)
+    ]
+
+
+def brute_force(vectors: np.ndarray, query: np.ndarray, ids: list[str], k: int) -> list[str]:
+    scores = vectors @ query
+    return [ids[i] for i in np.argsort(-scores, kind="stable")[:k]]
+
+
+async def filled(
+    store: VectorStore, n: int = 40, **metadata: Any
+) -> tuple[list[Chunk], np.ndarray]:
+    chunks, vectors = make_chunks(n, **metadata), unit_vectors(n)
+    await store.upsert(INDEX, chunks, vectors, embedder=FP)
+    return chunks, vectors
+
+
+# --- search -----------------------------------------------------------------------------------
+
+
+async def test_search_returns_the_nearest_vectors_in_the_right_order(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store)
+    ids = [c.chunk_id for c in chunks]
+    for seed in range(5):
+        query = unit_vectors(1, seed=100 + seed)[0]
+        results = await store.search(INDEX, query, 7)
+        assert [r.chunk.chunk_id for r in results] == brute_force(vectors, query, ids, 7)
+        scores = [r.score for r in results]
+        assert scores == sorted(scores, reverse=True)
+        assert np.allclose(scores, np.sort(vectors @ query)[::-1][:7], atol=1e-5)
+        assert all(r.source == "dense" for r in results)
+
+
+async def test_search_returns_the_full_chunk(open_store: Callable[[], VectorStore]) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store, acl=["hr", "all-staff"])
+    (top,) = await store.search(INDEX, vectors[5], 1)
+    assert top.chunk == chunks[5]
+    assert top.chunk.heading_path == ("Leave Policy", "Sick Leave")
+    assert isinstance(top.chunk.heading_path, tuple)
+    assert top.score == pytest.approx(1.0, abs=1e-5)
+
+
+async def test_k_larger_than_the_index_returns_everything(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await filled(store, n=6)
+    assert len(await store.search(INDEX, unit_vectors(1, seed=3)[0], 50)) == 6
+
+
+async def test_k_must_be_positive_and_an_unknown_index_is_empty(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await filled(store, n=3)
+    query = unit_vectors(1, seed=3)[0]
+    with pytest.raises(ValueError, match="k"):
+        await store.search(INDEX, query, 0)
+    assert await store.search("never-built@v1", query, 5) == []
+
+
+async def test_indexes_are_isolated(open_store: Callable[[], VectorStore]) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store, n=5)
+    other = make_chunks(5, prefix="o")
+    await store.upsert("other@v1", other, unit_vectors(5, seed=9), embedder=FP)
+    ids = {r.chunk.chunk_id for r in await store.search(INDEX, vectors[0], 20)}
+    assert ids == {c.chunk_id for c in chunks}
+    ids = {r.chunk.chunk_id for r in await store.search("other@v1", vectors[0], 20)}
+    assert ids == {c.chunk_id for c in other}
+
+
+# --- delete -----------------------------------------------------------------------------------
+
+
+async def test_delete_by_document_removes_all_its_chunks(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store, n=9)  # three chunks per document
+    await store.delete_doc(INDEX, "c-doc1")
+    results = await store.search(INDEX, vectors[4], 20)
+    got = {r.chunk.chunk_id for r in results}
+    assert got == {c.chunk_id for c in chunks if c.doc_id != "c-doc1"}
+    assert len(got) == 6
+
+
+async def test_deleting_an_unknown_document_or_index_is_a_no_op(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await filled(store, n=4)
+    await store.delete_doc(INDEX, "no-such-doc")
+    await store.delete_doc("never-built@v1", "c-doc0")
+    assert len(await store.search(INDEX, unit_vectors(1, seed=1)[0], 10)) == 4
+
+
+async def test_a_deleted_document_can_be_added_again(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store, n=6)
+    await store.delete_doc(INDEX, "c-doc0")
+    docs = [c for c in chunks if c.doc_id == "c-doc0"]
+    await store.upsert(INDEX, docs, vectors[:3], embedder=FP)
+    assert len(await store.search(INDEX, vectors[0], 20)) == 6
+
+
+# --- filters ----------------------------------------------------------------------------------
+
+
+async def acl_store(open_store: Callable[[], VectorStore]) -> tuple[VectorStore, np.ndarray]:
+    store = open_store()
+    chunks = make_chunks(30)
+    groups = [["hr"], ["eng"], ["hr", "eng"], ["all-staff"], []]
+    chunks = [
+        Chunk(
+            c.chunk_id,
+            c.doc_id,
+            c.text,
+            c.embed_text,
+            c.start,
+            c.end,
+            c.heading_path,
+            {**c.metadata, "acl": groups[i % 5], "kind": "policy" if i % 2 else "faq"},
+        )
+        for i, c in enumerate(chunks)
+    ]
+    vectors = unit_vectors(30)
+    await store.upsert(INDEX, chunks, vectors, embedder=FP)
+    return store, vectors
+
+
+async def test_acl_any_of_filter_matches_chunks_sharing_a_group(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store, vectors = await acl_store(open_store)
+    results = await store.search(INDEX, vectors[0], 30, Filter(any_of={"acl": ["hr"]}))
+    got = {r.chunk.chunk_id for r in results}
+    assert got == {f"c{i}" for i in range(30) if i % 5 in (0, 2)}
+    results = await store.search(
+        INDEX, vectors[0], 30, Filter(any_of={"acl": ["eng", "all-staff"]})
+    )
+    assert {r.chunk.chunk_id for r in results} == {f"c{i}" for i in range(30) if i % 5 in (1, 2, 3)}
+
+
+async def test_chunks_without_the_filtered_key_or_with_empty_acl_never_match(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store, vectors = await acl_store(open_store)
+    results = await store.search(
+        INDEX, vectors[0], 30, Filter(any_of={"acl": ["hr", "eng", "all-staff"]})
+    )
+    assert not any(r.chunk.metadata["acl"] == [] for r in results)
+    assert await store.search(INDEX, vectors[0], 30, Filter(any_of={"team": ["x"]})) == []
+    assert await store.search(INDEX, vectors[0], 30, Filter(any_of={"acl": []})) == []
+
+
+async def test_equals_filter_and_the_two_kinds_combine_with_and(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store, vectors = await acl_store(open_store)
+    policy = await store.search(INDEX, vectors[0], 30, Filter(equals={"kind": "policy"}))
+    assert {r.chunk.chunk_id for r in policy} == {f"c{i}" for i in range(30) if i % 2}
+    both = await store.search(
+        INDEX, vectors[0], 30, Filter(equals={"kind": "policy"}, any_of={"acl": ["hr"]})
+    )
+    assert {r.chunk.chunk_id for r in both} == {
+        f"c{i}" for i in range(30) if i % 2 and i % 5 in (0, 2)
+    }
+    assert await store.search(INDEX, vectors[0], 30, Filter(equals={"kind": "nope"})) == []
+
+
+async def test_a_selective_filter_still_returns_k_results_in_order(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    n = 300
+    chunks = [
+        Chunk(
+            f"c{i}",
+            f"d{i}",
+            f"t{i}",
+            f"t{i}",
+            0,
+            1,
+            (),
+            {"acl": ["rare" if i % 50 == 7 else "common"]},
+        )
+        for i in range(n)
+    ]
+    vectors = unit_vectors(n)
+    await store.upsert(INDEX, chunks, vectors, embedder=FP)
+    query = unit_vectors(1, seed=77)[0]
+    rare = [i for i in range(n) if i % 50 == 7]
+    results = await store.search(INDEX, query, 5, Filter(any_of={"acl": ["rare"]}))
+    expected = sorted(rare, key=lambda i: -float(vectors[i] @ query))[:5]
+    assert [r.chunk.chunk_id for r in results] == [f"c{i}" for i in expected]
+
+
+async def test_no_filter_means_no_restriction(open_store: Callable[[], VectorStore]) -> None:
+    store, vectors = await acl_store(open_store)
+    assert len(await store.search(INDEX, vectors[0], 100)) == 30
+    assert len(await store.search(INDEX, vectors[0], 100, Filter())) == 30
+    assert len(await store.search(INDEX, vectors[0], 100, None)) == 30
+
+
+# --- re-upsert --------------------------------------------------------------------------------
+
+
+async def test_upserting_the_same_chunk_id_replaces_it(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    _, vectors = await filled(store, n=10)
+    replacement = Chunk("c3", "c-doc1", "NEW TEXT", "NEW EMBED", 1, 2, ("New",), {"source": "new"})
+    new_vector = unit_vectors(1, seed=555)
+    await store.upsert(INDEX, [replacement], new_vector, embedder=FP)
+
+    results = await store.search(INDEX, new_vector[0], 50)
+    assert len(results) == 10
+    assert len({r.chunk.chunk_id for r in results}) == 10
+    top = results[0]
+    assert top.chunk == replacement
+    assert top.score == pytest.approx(1.0, abs=1e-5)
+    # The old vector no longer finds c3.
+    old = await store.search(INDEX, vectors[3], 1)
+    assert old[0].chunk.chunk_id != "c3" or old[0].chunk.text == "NEW TEXT"
+    assert next(r for r in results if r.chunk.chunk_id == "c3").chunk.text == "NEW TEXT"
+
+
+async def test_the_same_chunk_id_twice_in_one_upsert_is_rejected(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunk = make_chunks(1)[0]
+    with pytest.raises(ValueError, match="duplicate"):
+        await store.upsert(INDEX, [chunk, chunk], unit_vectors(2), embedder=FP)
+    assert await store.search(INDEX, unit_vectors(1)[0], 5) == []
+
+
+async def test_an_empty_upsert_does_nothing_and_binds_nothing(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await store.upsert(INDEX, [], np.zeros((0, DIM), dtype=np.float32), embedder=FP)
+    other = EmbedderFingerprint("another-model", DIM)
+    await store.upsert(INDEX, make_chunks(2), unit_vectors(2), embedder=other)  # not refused
+
+
+# --- vectors of the wrong shape -----------------------------------------------------------------
+
+
+async def test_a_vector_of_the_wrong_dimension_is_rejected(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks = make_chunks(3)
+    with pytest.raises(ValueError, match=r"dimension|dim"):
+        await store.upsert(INDEX, chunks, unit_vectors(3, dim=DIM + 1), embedder=FP)
+    assert await store.search(INDEX, unit_vectors(1)[0], 5) == []  # nothing was stored
+
+    await store.upsert(INDEX, chunks, unit_vectors(3), embedder=FP)
+    with pytest.raises(ValueError, match=r"dimension|dim"):
+        await store.upsert(INDEX, make_chunks(2, prefix="x"), unit_vectors(2, dim=8), embedder=FP)
+    with pytest.raises(ValueError, match=r"dimension|dim"):
+        await store.search(INDEX, unit_vectors(1, dim=DIM * 2)[0], 3)
+    with pytest.raises(ValueError, match=r"dimension|dim|shape"):
+        await store.search(INDEX, unit_vectors(2)[:, :], 3)  # a matrix is not a query vector
+    assert len(await store.search(INDEX, unit_vectors(1)[0], 10)) == 3
+
+
+async def test_vectors_must_match_the_chunks_and_be_finite(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    with pytest.raises(ValueError, match="vectors"):
+        await store.upsert(INDEX, make_chunks(3), unit_vectors(2), embedder=FP)
+    with pytest.raises(ValueError, match="vectors"):
+        await store.upsert(INDEX, make_chunks(3), unit_vectors(3)[0], embedder=FP)
+    bad = unit_vectors(3)
+    bad[1, 2] = np.nan
+    with pytest.raises(ValueError, match=r"finite|NaN"):
+        await store.upsert(INDEX, make_chunks(3), bad, embedder=FP)
+
+
+# --- the embedder is bound on the first upsert ----------------------------------------------------
+
+
+async def test_a_later_upsert_with_a_different_embedder_is_refused_with_a_reindex_error(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    _, vectors = await filled(store, n=5)
+    other = EmbedderFingerprint("other-model", DIM)
+    with pytest.raises(EmbedderMismatchError, match="re-index") as exc:
+        await store.upsert(
+            INDEX, make_chunks(2, prefix="y"), unit_vectors(2, seed=8), embedder=other
+        )
+    assert "test-model" in str(exc.value) and "other-model" in str(exc.value)
+    assert len(await store.search(INDEX, vectors[0], 20)) == 5  # nothing was added
+
+
+async def test_the_embedder_dimension_prefixes_and_normalisation_are_all_part_of_the_binding(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await filled(store, n=3)
+    variants = [
+        (EmbedderFingerprint("test-model", 32), unit_vectors(2, dim=32)),
+        (EmbedderFingerprint("test-model", DIM, "q: "), unit_vectors(2)),
+        (EmbedderFingerprint("test-model", DIM, "", "d: "), unit_vectors(2)),
+        (EmbedderFingerprint("test-model", DIM, "", "", False), unit_vectors(2)),
+    ]
+    for fingerprint, vectors in variants:
+        with pytest.raises(EmbedderMismatchError, match="re-index"):
+            await store.upsert(INDEX, make_chunks(2, prefix="z"), vectors, embedder=fingerprint)
+
+
+async def test_the_same_embedder_can_keep_adding_and_other_indexes_bind_independently(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await filled(store, n=3)
+    await store.upsert(INDEX, make_chunks(2, prefix="more"), unit_vectors(2, seed=4), embedder=FP)
+    other = EmbedderFingerprint("other-model", 32)
+    await store.upsert(
+        "legal@v1", make_chunks(2, prefix="l"), unit_vectors(2, dim=32), embedder=other
+    )
+    assert len(await store.search(INDEX, unit_vectors(1)[0], 20)) == 5
+    assert len(await store.search("legal@v1", unit_vectors(1, dim=32)[0], 20)) == 2
+
+
+# --- persistence ------------------------------------------------------------------------------
+
+
+async def test_save_and_reload_give_identical_results(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    await filled(store, n=40, acl=["hr"])
+    await store.delete_doc(INDEX, "c-doc2")
+    await store.upsert(
+        INDEX,
+        [Chunk("c7", "c-doc2", "replaced", "replaced", 1, 2, (), {"acl": ["hr"]})],
+        unit_vectors(1, seed=21),
+        embedder=FP,
+    )
+    queries = [unit_vectors(1, seed=200 + i)[0] for i in range(6)]
+    flt = Filter(any_of={"acl": ["hr"]})
+    before = [await store.search(INDEX, q, 10, flt) for q in queries]
+    await store.save()
+
+    reloaded = open_store()
+    after = [await reloaded.search(INDEX, q, 10, flt) for q in queries]
+    for old, new in zip(before, after, strict=True):
+        assert [r.chunk for r in old] == [r.chunk for r in new]
+        assert np.allclose([r.score for r in old], [r.score for r in new], atol=1e-6)
+
+
+async def test_a_reloaded_store_keeps_working_and_remembers_its_embedder(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    _, vectors = await filled(store, n=10)
+    await store.save()
+    reloaded = open_store()
+    await reloaded.upsert(INDEX, make_chunks(2, prefix="new"), unit_vectors(2, seed=5), embedder=FP)
+    await reloaded.delete_doc(INDEX, "c-doc0")
+    assert len(await reloaded.search(INDEX, vectors[5], 50)) == 9
+    with pytest.raises(EmbedderMismatchError, match="re-index"):
+        await reloaded.upsert(
+            INDEX,
+            make_chunks(1, prefix="q"),
+            unit_vectors(1),
+            embedder=EmbedderFingerprint("m2", DIM),
+        )
+
+
+async def test_changes_after_the_last_save_never_leave_the_store_inconsistent(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store, n=12)
+    await store.save()
+    await store.upsert(INDEX, make_chunks(3, prefix="late"), unit_vectors(3, seed=6), embedder=FP)
+    await store.delete_doc(INDEX, "c-doc0")
+    # (no save: as if the process died here)
+
+    reopened = open_store()
+    results = await reopened.search(INDEX, vectors[5], 100)
+    known = {c.chunk_id: c for c in chunks}
+    for r in results:
+        if r.chunk.chunk_id in known:
+            assert r.chunk == known[r.chunk.chunk_id]
+        else:
+            assert r.chunk.chunk_id.startswith("late")
+    assert len({r.chunk.chunk_id for r in results}) == len(results)
+    # And it is fully usable: re-adding what may have been lost brings it to a clean state.
+    await reopened.upsert(INDEX, chunks, vectors, embedder=FP)
+    await reopened.upsert(
+        INDEX, make_chunks(3, prefix="late"), unit_vectors(3, seed=6), embedder=FP
+    )
+    final = await reopened.search(INDEX, vectors[0], 100)
+    assert len(final) == 15
+
+
+def test_every_store_satisfies_the_port(tmp_path: Path) -> None:
+    for name, factory in FACTORIES.items():
+        assert isinstance(factory(tmp_path / name), VectorStore), name

@@ -34,6 +34,7 @@ from ragkit.embed.presets import (
     check_remote_code,
     preset_for_model,
 )
+from ragkit.models import EmbedderFingerprint
 
 
 class ConfigError(ValueError):
@@ -115,6 +116,13 @@ class EmbedderConfig(_Section):
     cache_path: str | None = "data/embedding-cache.sqlite"  # None switches the cache off
     api_key: SecretStr | None = _secret()
 
+    @property
+    def fingerprint(self) -> EmbedderFingerprint:
+        """What an index records about this embedder (the fake embedder derives its own)."""
+        return EmbedderFingerprint(
+            self.model, self.dim, self.query_prefix, self.document_prefix, self.normalize
+        )
+
     @model_validator(mode="before")
     @classmethod
     def _expand_preset(cls, data: Any) -> Any:
@@ -175,7 +183,8 @@ class CollectionConfig(_Section):
 
 
 class VectorStoreConfig(_Section):
-    type: str = "faiss"
+    type: str = "faiss"  # faiss | memory | pgvector
+    path: str = "data/indexes"  # where the faiss store keeps its files (git-ignored)
     dsn: SecretStr | None = _secret()
 
 

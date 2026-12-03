@@ -68,13 +68,24 @@ class Embedder(Protocol):
 
 @runtime_checkable
 class VectorStore(Protocol):
-    async def upsert(self, index: str, chunks: Sequence[Chunk], vectors: np.ndarray) -> None: ...
+    # The first upsert binds the index to ``embedder``; a later upsert with a different embedder
+    # raises EmbedderMismatchError (re-index). Vectors must have ``embedder.dim`` columns.
+    async def upsert(
+        self,
+        index: str,
+        chunks: Sequence[Chunk],
+        vectors: np.ndarray,
+        *,
+        embedder: EmbedderFingerprint,
+    ) -> None: ...
 
     async def delete_doc(self, index: str, doc_id: str) -> None: ...
 
     async def search(
         self, index: str, vector: np.ndarray, k: int, flt: Filter | None = None
     ) -> list[ScoredChunk]: ...
+
+    async def save(self) -> None: ...  # persist pending changes (a no-op for databases)
 
 
 @runtime_checkable

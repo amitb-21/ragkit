@@ -382,7 +382,9 @@ change.
 - **Design:** §10.1 Vector Store Adapters.
 - **Build:** `ragkit/stores/vector/memory_store.py`, `ragkit/stores/vector/faiss_store.py`
   (`IndexIDMap` over `IndexFlatIP`), `ragkit/stores/metadata.py` (SQLite),
-  `tests/contract/test_vector_store_contract.py`.
+  `tests/contract/test_vector_store_contract.py`; also `ragkit/stores/filters.py`,
+  `ragkit/stores/factory.py`. The first upsert binds the index to the embedder fingerprint
+  (decisions D38-D42); files live under `data/` (git-ignored).
 - **Tests first (contract, run against every store):** upsert then search returns the nearest
   vectors in the right order; delete by document removes all its chunks; filters on metadata
   (including `acl` any-of) work; re-upserting the same chunk ID replaces it; save and reload
