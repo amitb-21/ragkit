@@ -268,7 +268,7 @@ change.
 - **Tests first:** `test_smoke.py` imports `ragkit` and checks `ragkit.__version__`.
 - **Verify:**
   ```
-  uv sync
+  uv sync --all-extras
   uv run pytest -q          # 1 passed
   uv run ruff check .       # All checks passed
   uv run mypy ragkit        # Success

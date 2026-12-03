@@ -48,7 +48,7 @@ All four must pass. Never mark a step done with a failing or skipped test.
 ## Environment
 
 - Python 3.12 via `uv` (newer Python versions may lack wheels for PyTorch and FAISS).
-- `uv sync` installs everything; extras: `server`, `faiss`, `pgvector`, `redis`, `eval`, `connectors`.
+- `uv sync --all-extras` installs everything; extras: `server`, `faiss`, `pgvector`, `redis`, `eval`, `connectors`.
 - Local LLM for development: Ollama (OpenAI-compatible endpoint at `http://localhost:11434/v1`).
 
 ## Layout
