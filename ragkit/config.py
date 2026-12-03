@@ -187,6 +187,16 @@ class VectorStoreConfig(_Section):
     path: str = "data/indexes"  # where the faiss store keeps its files (git-ignored)
     dsn: SecretStr | None = _secret()
 
+    @model_validator(mode="after")
+    def _memory_keeps_nothing_on_disk(self) -> VectorStoreConfig:
+        # The default path does not count; only a path someone set (YAML or environment) does.
+        if self.type == "memory" and "path" in self.model_fields_set:
+            raise ValueError(
+                "vector_store.path is set, but the memory store keeps nothing on disk; "
+                "remove path or use type: faiss"
+            )
+        return self
+
 
 class KeywordIndexConfig(_Section):
     type: str = "bm25"

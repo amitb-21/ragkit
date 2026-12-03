@@ -352,3 +352,16 @@ document differ, the implementation plan wins.
   gives the fingerprint of a configured embedder. `build_vector_store(config)` selects the store
   by name through the registry and passes only the settings the adapter takes.
 - **Reason:** the pipeline (step 1.6) needs both to wire the store and the embedder together.
+
+### D43. A setting the chosen store does not take is an error, never ignored
+- **Decision:** `type: memory` with an explicitly set `vector_store.path` (YAML or environment) fails at
+  config load ("remove path or use type: faiss"); the default path does not count as set. The
+  factory also rejects any explicitly set `vector_store.*` setting that the chosen adapter's
+  constructor does not take (for example `dsn` with faiss). Defaults an adapter does not use are
+  not passed. Switching to the memory store through the environment therefore needs the `path`
+  removed from the YAML as well.
+- **Reason:** silently ignoring a configured path would let someone believe their index is
+  persisted. The memory store was not made to honour `path`, because it would share its SQLite
+  files with the FAISS store and opening one with the other would delete the other's rows.
+- **Not changed:** the embedder factory still leaves out settings the `fake` embedder does not take
+  (it is a test double that only uses `dim`); real embedders take all of them.

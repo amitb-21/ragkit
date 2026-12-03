@@ -10,8 +10,12 @@ from ragkit.stores.vector import memory_store as _memory  # noqa: F401  (registe
 
 
 def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None) -> VectorStore:
-    """The configured vector store. Settings the chosen adapter does not take are left out (the
-    memory store, for example, ignores ``path``: it only persists if given a ``directory``)."""
+    """The configured vector store.
+
+    A setting that someone set explicitly but the chosen adapter does not take is an error, never
+    silently ignored (for example ``path`` with the memory store). Defaults the adapter does not
+    use are simply not passed.
+    """
     section = config.vector_store
     try:
         from ragkit.stores.vector import faiss_store as _faiss  # noqa: F401  (registers "faiss")
@@ -22,6 +26,14 @@ def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None)
             ) from error
     spec = section.model_dump()  # secrets (dsn) are excluded from dumps
     accepted = registry.accepted_params("vector_store", section.type)
+    if accepted is not None:
+        unsupported = sorted(section.model_fields_set - {"type"} - accepted)
+        if unsupported:
+            names = ", ".join(f"vector_store.{name}" for name in unsupported)
+            raise ValueError(
+                f"{names} is set, but the {section.type!r} store does not take it; remove it "
+                "from the configuration"
+            )
     params = {
         key: value
         for key, value in spec.items()

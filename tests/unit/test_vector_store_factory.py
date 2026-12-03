@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from ragkit import registry
-from ragkit.config import AppConfig, load_config
+from ragkit.config import AppConfig, ConfigError, load_config
 from ragkit.embed.factory import build_embedder
 from ragkit.models import Chunk
 from ragkit.ports import VectorStore
@@ -47,10 +47,52 @@ def test_an_unknown_store_type_lists_the_available_ones() -> None:
         build_vector_store(cfg)
 
 
-def test_the_memory_store_does_not_write_to_the_configured_path(tmp_path: Path) -> None:
-    cfg = AppConfig(vector_store={"type": "memory", "path": str(tmp_path / "never")})
-    build_vector_store(cfg)
-    assert not (tmp_path / "never").exists()
+def test_a_memory_store_config_that_sets_a_path_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"vector_store\.path.*memory.*nothing on disk"):
+        AppConfig(vector_store={"type": "memory", "path": str(tmp_path / "x")})
+    config_file = tmp_path / "cfg.yaml"
+    config_file.write_text("vector_store: { type: memory, path: somewhere }\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"vector_store.*path.*memory"):
+        load_config(config_file)
+
+
+def test_a_memory_store_without_a_path_stays_in_memory_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    store = build_vector_store(AppConfig(vector_store={"type": "memory"}))
+    assert isinstance(store, MemoryVectorStore)
+    assert list(tmp_path.iterdir()) == []  # not even the default data/indexes
+
+
+def test_the_default_path_does_not_count_as_set() -> None:
+    assert AppConfig().vector_store.type == "faiss"
+    assert AppConfig(vector_store={"type": "memory"}).vector_store.type == "memory"
+
+
+def test_switching_to_memory_by_environment_is_refused_while_the_yaml_sets_a_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RAG__VECTOR_STORE__TYPE", "memory")
+    with pytest.raises(ConfigError, match=r"remove path"):
+        load_config(BASE_YAML)  # base.yaml names data/indexes explicitly
+
+
+def test_the_factory_rejects_explicit_settings_the_chosen_adapter_does_not_take(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(registry, "_REGISTRY", dict(registry._REGISTRY))
+
+    @registry.register("vector_store", "no-settings")
+    class NoSettings(MemoryVectorStore):
+        def __init__(self) -> None:
+            super().__init__()
+
+    with pytest.raises(ValueError, match=r"vector_store\.path.*'no-settings'.*does not take"):
+        build_vector_store(AppConfig(vector_store={"type": "no-settings", "path": "x"}))
+    assert isinstance(
+        build_vector_store(AppConfig(vector_store={"type": "no-settings"})), NoSettings
+    )
 
 
 def test_the_embedder_config_has_a_fingerprint_matching_the_built_embedder() -> None:
