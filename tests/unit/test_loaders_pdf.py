@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ragkit import registry
-from ragkit.ingest.loaders.pdf import PdfLoader
+from ragkit.ingest.loaders.pdf import PdfLoader, continues_on_next_page
 from ragkit.ingest.pages import page_numbers
 from ragkit.models import Document
 from ragkit.ports import Loader
@@ -89,3 +89,66 @@ def test_registered_and_satisfies_the_loader_port() -> None:
     made = registry.create("loader", {"type": "pdf"})
     assert isinstance(made, PdfLoader)
     assert isinstance(made, Loader)
+
+
+# --- paragraphs that run over a page break ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("previous", "following", "expected"),
+    [
+        ("covers flights, trains and", "local transport.", True),
+        ("The limit applies", "to everyone.", True),
+        ("covers flights, trains and", "Local transport.", False),  # capital: new sentence
+        ("It was approved.", "later that day.", False),  # previous ended a sentence
+        ("Is it approved?", "no.", False),
+        ('He said "stop!"', "and left.", False),  # closing quote after the full stop
+        ("See the list (below.)", "also this.", False),
+        ("covers trains and", "3 more items.", False),  # digit is not lowercase
+        ("covers trains and", "", False),
+        ("", "continues here.", False),
+        ("covers trains and", "études continue.", True),  # non-ASCII lowercase
+    ],
+)
+def test_continuation_rule(previous: str, following: str, expected: bool) -> None:
+    assert continues_on_next_page(previous, following) is expected
+
+
+def test_a_paragraph_split_over_a_page_break_is_one_block(docs_dir: Path) -> None:
+    doc = load_one(docs_dir / "split-paragraph.pdf")
+    assert paragraphs(doc) == [
+        "Travel Rules",
+        "The reimbursement limit applies to all travel booked through the portal and covers "
+        "flights, trains and\n\nlocal transport, as long as receipts are attached.",
+        "Hotel stays need approval.",
+        "See the annex for details",
+        "Annex A lists the approved hotels.",
+        "Questions go to finance.",
+    ]
+
+
+def test_merged_block_covers_both_pages_and_the_page_break_stays_in_the_text(
+    docs_dir: Path, assert_valid_document: Callable[[Document], None]
+) -> None:
+    doc = load_one(docs_dir / "split-paragraph.pdf")
+    assert_valid_document(doc)
+    blocks = [b for s in doc.sections for b in s.blocks]
+    merged = blocks[1]
+    assert page_numbers(doc.metadata, merged.start, merged.end) == [1, 2]
+    assert "flights, trains and\n\nlocal transport" in doc.text
+    page1, page2, _page3 = doc.metadata["pages"]
+    assert page1["end"] <= page2["start"]
+    # The page ranges themselves are unchanged by the merge.
+    assert doc.text[page2["start"] : page2["end"]].startswith("local transport")
+    assert doc.text[page1["start"] : page1["end"]].endswith("trains and")
+    # Untouched neighbours keep their own single page.
+    for index, expected_pages in ((0, [1]), (2, [2]), (3, [2]), (4, [3]), (5, [3])):
+        block = blocks[index]
+        assert page_numbers(doc.metadata, block.start, block.end) == expected_pages, index
+
+
+def test_an_unfinished_line_followed_by_a_capital_is_not_merged(docs_dir: Path) -> None:
+    doc = load_one(docs_dir / "split-paragraph.pdf")
+    texts = paragraphs(doc)
+    assert "See the annex for details" in texts
+    assert "Annex A lists the approved hotels." in texts

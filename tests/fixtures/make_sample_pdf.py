@@ -1,4 +1,8 @@
-"""Writes tests/fixtures/docs/expenses.pdf: a two-page PDF built by hand (no PDF library needed).
+"""Writes the sample PDFs in tests/fixtures/docs, built by hand (no PDF library needed).
+
+- expenses.pdf: two pages, paragraphs separated by vertical space.
+- split-paragraph.pdf: three pages; a paragraph runs over the first page break (must merge),
+  and an unfinished line before the second page break is followed by a capital (must not).
 
 Run once with ``python tests/fixtures/make_sample_pdf.py``; the output is committed. Paragraphs
 are separated by extra vertical space and some paragraphs wrap over two lines, which is how the
@@ -12,7 +16,7 @@ from pathlib import Path
 LINE = 14  # points between lines of one paragraph
 GAP = 30  # points between paragraphs
 
-PAGES: list[list[list[str]]] = [
+EXPENSES: list[list[list[str]]] = [
     [
         ["Expense Policy"],
         [
@@ -27,6 +31,26 @@ PAGES: list[list[list[str]]] = [
             "on leave, in which case the deadline moves to 30 days after returning.",
         ],
         ["Questions go to the finance team."],
+    ],
+]
+
+
+SPLIT: list[list[list[str]]] = [
+    [
+        ["Travel Rules"],
+        [
+            "The reimbursement limit applies to all travel booked through the portal and covers",
+            "flights, trains and",
+        ],
+    ],
+    [
+        ["local transport, as long as receipts are attached."],
+        ["Hotel stays need approval."],
+        ["See the annex for details"],
+    ],
+    [
+        ["Annex A lists the approved hotels."],
+        ["Questions go to finance."],
     ],
 ]
 
@@ -50,14 +74,14 @@ def _content_stream(paragraphs: list[list[str]]) -> bytes:
     return "\n".join(parts).encode("latin-1")
 
 
-def build() -> bytes:
+def build(pages: list[list[list[str]]]) -> bytes:
     objects: list[bytes] = []
-    n_pages = len(PAGES)
+    n_pages = len(pages)
     font_id = 3 + 2 * n_pages
     kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(n_pages))
     objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
     objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {n_pages} >>".encode())
-    for i, paragraphs in enumerate(PAGES):
+    for i, paragraphs in enumerate(pages):
         page_id = 3 + 2 * i
         content_id = page_id + 1
         objects.append(
@@ -87,6 +111,7 @@ def build() -> bytes:
 
 
 if __name__ == "__main__":
-    target = Path(__file__).parent / "docs" / "expenses.pdf"
-    target.write_bytes(build())
-    print(f"wrote {target}")
+    docs = Path(__file__).parent / "docs"
+    for name, pages in (("expenses.pdf", EXPENSES), ("split-paragraph.pdf", SPLIT)):
+        (docs / name).write_bytes(build(pages))
+        print(f"wrote {docs / name}")

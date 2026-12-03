@@ -150,3 +150,12 @@ document differ, the implementation plan wins.
   `typer` are core dependencies. `ragkit` is a console script for `ragkit.cli:app`, which has a
   group callback so `ragkit debug-load PATH` works even with a single command.
 - **Reason:** the loaders and CLI are part of the library, not an optional extra.
+
+### D22. Paragraphs split across PDF pages are merged
+- **Decision:** the first paragraph of a page joins the last paragraph of the previous page when
+  the previous one ends without sentence-ending punctuation (`. ! ? ...`, closing quotes and
+  brackets ignored) and the new one starts with a lowercase letter. The merged block's span runs
+  from the old start to the new end, so the page break (blank line) stays inside it, and
+  `page_numbers()` returns both pages for it. Pages with no text are never bridged.
+- **Reason:** the chunkers must not cut a paragraph in two just because a page ended (design 8.2,
+  rule 2). A capital letter or a finished sentence is treated as a new paragraph.
