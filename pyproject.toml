@@ -1,0 +1,58 @@
+[project]
+name = "ragkit"
+version = "0.1.0"
+description = "Modular RAG question answering with an evaluation harness and public-benchmark testing."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+server = ["fastapi>=0.115", "uvicorn>=0.30", "sse-starlette>=2.1"]
+faiss = ["faiss-cpu>=1.8"]
+pgvector = ["psycopg[binary]>=3.2", "pgvector>=0.3"]
+redis = ["redis>=5.0"]
+eval = ["datasets>=3.0"]
+connectors = ["httpx>=0.27", "selectolax>=0.3", "cryptography>=43", "playwright>=1.47"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "hypothesis>=6.112",
+    "respx>=0.21",
+    "ruff>=0.7",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ragkit", "eval"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["ragkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow and not network and not integration' --import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "slow: needs real models or large downloads (excluded from the default run)",
+    "network: needs network access (excluded from the default run)",
+    "integration: needs the docker stack (excluded from the default run)",
+]
