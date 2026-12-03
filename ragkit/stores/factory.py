@@ -1,21 +1,45 @@
-"""Build the vector store from configuration."""
+"""Build the vector store and the keyword index from configuration."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from ragkit import registry
 from ragkit.config import AppConfig
-from ragkit.ports import VectorStore
+from ragkit.ports import KeywordIndex, VectorStore
 from ragkit.stores.index_meta import IndexMetaStore
+from ragkit.stores.keyword import bm25 as _bm25  # noqa: F401  (registers "bm25")
 from ragkit.stores.vector import memory_store as _memory  # noqa: F401  (registers "memory")
 
 
-def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None) -> VectorStore:
-    """The configured vector store.
+def _create(kind: str, section: Any, **extra: Any) -> Any:
+    """Create ``kind`` from its config section.
 
     A setting that someone set explicitly but the chosen adapter does not take is an error, never
     silently ignored (for example ``path`` with the memory store). Defaults the adapter does not
     use are simply not passed.
     """
+    accepted = registry.accepted_params(kind, section.type)
+    if accepted is not None:
+        unsupported = sorted(section.model_fields_set - {"type"} - accepted)
+        if unsupported:
+            names = ", ".join(f"{kind}.{name}" for name in unsupported)
+            raise ValueError(
+                f"{names} is set, but the {section.type!r} {kind.replace('_', ' ')} does not "
+                "take it; remove it from the configuration"
+            )
+    spec = section.model_dump()  # secrets (such as a dsn) are excluded from dumps
+    params = {
+        key: value
+        for key, value in spec.items()
+        if key == "type" or accepted is None or key in accepted
+    }
+    params.update({k: v for k, v in extra.items() if accepted is None or k in accepted})
+    return registry.create(kind, params)
+
+
+def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None) -> VectorStore:
+    """The configured vector store (see ``_create`` for how settings are handled)."""
     section = config.vector_store
     try:
         from ragkit.stores.vector import faiss_store as _faiss  # noqa: F401  (registers "faiss")
@@ -24,22 +48,12 @@ def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None)
             raise ValueError(
                 "the faiss vector store needs the 'faiss' extra: uv sync --all-extras"
             ) from error
-    spec = section.model_dump()  # secrets (dsn) are excluded from dumps
-    accepted = registry.accepted_params("vector_store", section.type)
-    if accepted is not None:
-        unsupported = sorted(section.model_fields_set - {"type"} - accepted)
-        if unsupported:
-            names = ", ".join(f"vector_store.{name}" for name in unsupported)
-            raise ValueError(
-                f"{names} is set, but the {section.type!r} store does not take it; remove it "
-                "from the configuration"
-            )
-    params = {
-        key: value
-        for key, value in spec.items()
-        if key == "type" or accepted is None or key in accepted
-    }
-    if meta is not None and (accepted is None or "meta" in accepted):
-        params["meta"] = meta
-    store: VectorStore = registry.create("vector_store", params)
+    extra = {"meta": meta} if meta is not None else {}
+    store: VectorStore = _create("vector_store", section, **extra)
     return store
+
+
+def build_keyword_index(config: AppConfig) -> KeywordIndex:
+    """The configured keyword index."""
+    index: KeywordIndex = _create("keyword_index", config.keyword_index)
+    return index

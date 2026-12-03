@@ -365,3 +365,30 @@ document differ, the implementation plan wins.
   files with the FAISS store and opening one with the other would delete the other's rows.
 - **Not changed:** the embedder factory still leaves out settings the `fake` embedder does not take
   (it is a test double that only uses `dim`); real embedders take all of them.
+
+## 2026-12-03 (Step 1.5)
+
+### D44. BM25 formula, parameters, text and analyzer
+- **Decision:** `Bm25Index` scores `idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / avgdl))` with the Lucene
+  IDF `ln(1 + (N - n + 0.5) / (n + 0.5))`; a repeated query term counts once per repetition;
+  statistics cover the whole index, not the filtered part. Defaults `k1 = 0.9`, `b = 0.4` (the
+  values BEIR-style Pyserini baselines use, so SciFact numbers are comparable); both are in
+  `keyword_index` config. It indexes `chunk.embed_text` (title and heading path count). The
+  analyzer is NFC, case-fold, `\w+` words, no stemming, no stop words. Equal scores keep insertion
+  order. It is in-memory only (rebuilt from the chunk store when needed); `stats()` exposes size.
+- **Reason:** ranking is identical with or without the `(k1 + 1)` factor; keeping it makes scores
+  comparable across `k1`.
+
+### D45. The test oracle is bm25s, not rank-bm25
+- **Decision:** rank-bm25 does not use the Lucene IDF, so the oracle is `bm25s` (`method="lucene"`,
+  float64), a dev-only dependency. Its source shows the same IDF but a term-frequency part without
+  `(k1 + 1)`, so the test compares our scores with its scores times `(k1 + 1)` and the rankings
+  exactly (documents with scores equal to float precision may swap). Both sides get the same
+  tokens. Checked on 200 random documents with 4 parameter sets, repeated and unknown query
+  terms, and again after deletes and a replacement. Mutations (a plain IDF, a skewed length
+  normalisation) make these tests fail.
+- **Reason:** the plan's oracle could not be used as written.
+
+### D46. Plan changes
+- **Decision:** step 1.6's ingestion calls `store.save()` after each batch. The factory now also
+  builds the keyword index and rejects explicit settings the adapter does not take (D43).

@@ -242,7 +242,7 @@ ragkit-project/
 | Embeddings | sentence-transformers; start with `BAAI/bge-small-en-v1.5` (384-dim, CPU) |
 | Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
 | Vector store | faiss-cpu, then PostgreSQL 16 + pgvector |
-| Keyword search | your own BM25 (rank-bm25 only as a test oracle) |
+| Keyword search | your own BM25 (bm25s, method lucene, only as a test oracle) |
 | LLM | OpenAI-compatible client; Ollama locally; a hosted model for final runs |
 | API | FastAPI, uvicorn, server-sent events |
 | Datasets | `datasets` (Hugging Face), `beir` helpers optional |
@@ -400,7 +400,7 @@ change.
   record the choice in `docs/decisions.md`), `tests/contract/test_keyword_contract.py`.
 - **Tests first:**
   - scores match hand-computed values on a 3-document example;
-  - ranking matches `rank-bm25` (test oracle) on 200 random documents and queries
+  - ranking matches `bm25s` with `method="lucene"` (dev-only oracle; its scores equal ours divided by `k1 + 1`) on 200 random documents and queries
     (same tokenisation, same parameters, same IDF variant);
   - delete removes a document from postings and statistics;
   - filters behave as in the vector contract.
@@ -409,7 +409,7 @@ change.
 
 ### Step 1.6 — Ingest and search from the CLI
 - **Goal:** first end-to-end: files in, ranked chunks out.
-- **Build:** `ragkit/ingest/pipeline.py` (non-incremental for now), add the `ingest` and `search`
+- **Build:** `ragkit/ingest/pipeline.py` (non-incremental for now; calls `store.save()` after each batch), add the `ingest` and `search`
   commands to `ragkit/cli.py`, `configs/base.yaml` updated.
 - **Tests first:** integration test with fixtures and `FakeEmbedder`: ingest, then a query whose
   words appear in one section returns that section's chunk first for BM25 and dense search.
