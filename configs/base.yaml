@@ -1,0 +1,48 @@
+# Default full configuration. Experiment configs override only what they vary.
+# Secrets (API keys, DSNs, URLs with passwords) never go here: set them in .env, e.g.
+#   RAG__LLM__API_KEY, RAG__VECTOR_STORE__DSN, RAG__CACHE__URL
+# Any value can be overridden by an environment variable, e.g. RAG__LLM__MODEL=qwen2.5:7b
+
+collection: docs          # bump index_version when the embedder or chunker changes
+index_version: v1
+
+loaders: [{ type: markdown }, { type: html }, { type: pdf }]
+chunker: { type: structure-aware, max_tokens: 400, min_tokens: 100, overlap: last_block }
+
+embedder:                 # sentence-transformers | openai-compatible
+  type: sentence-transformers
+  model: BAAI/bge-small-en-v1.5
+  batch_size: 64
+  device: cpu
+
+vector_store: { type: faiss }        # faiss | pgvector (dsn from RAG__VECTOR_STORE__DSN)
+keyword_index: { type: bm25 }        # bm25 | postgres-fts
+
+retrieval:
+  per_source_k: 50
+  fusion: { type: rrf, k: 60 }
+  candidates: 40
+  query_transform: null              # null | rewrite | multi-query | hyde
+
+reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2 }
+
+generation:
+  context_chunks: 5
+  max_answer_tokens: 500
+  abstain_threshold: 0.15            # calibrated on the dev set
+
+llm:                                 # works with hosted APIs, vLLM and Ollama
+  type: openai-compatible
+  base_url: http://localhost:11434/v1
+  model: llama3.1:8b
+  timeout_s: 60
+
+verifier: { type: none }             # none | nli | llm-judge
+cache: { type: memory }              # memory | redis (url from RAG__CACHE__URL)
+
+eval:
+  splits_dir: eval/splits
+  split: dev                         # dev | test | all (all only for the Step 2.3 sanity check)
+  judge:
+    type: llm-judge
+    llm: { type: openai-compatible, base_url: http://localhost:11434/v1, model: judge-model, timeout_s: 60 }

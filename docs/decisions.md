@@ -49,3 +49,33 @@ document differ, the implementation plan wins.
   decisions.
 - **Reason:** the published BEIR numbers are on the full query set; everything else must stay on
   dev to protect the test split.
+
+## 2026-12-03 (Step 0.2)
+
+### D9. Secrets are environment-only fields, not `*_env` names
+- **Decision:** `llm.api_key`, `embedder.api_key`, `vector_store.dsn` and `cache.url` are
+  `SecretStr` fields loaded only from `RAG__SECTION__KEY` variables. A YAML file that sets one is
+  rejected. They are excluded from dumps, `repr` and `config_hash()`.
+- **Reason:** the design's `api_key_env: LLM_API_KEY` and a DSN with a password in YAML conflict
+  with the rule "no secrets in YAML, code, logs or Git", and `.env.example` already lists
+  `RAG__*` names.
+
+### D10. Config sections are closed models
+- **Decision:** every section forbids unknown keys; `type` fields are free strings (the registry
+  validates them at `create()` time). Plugin-specific parameters will need explicit fields when a
+  plugin needs them.
+- **Reason:** a misspelled key must fail at load time (Step 0.2 test); validating `type` here
+  would block third-party plugins.
+
+### D11. Defaults for local development
+- **Decision:** defaults are `faiss`, `bm25`, `memory` cache, verifier `none`, Ollama at
+  `http://localhost:11434/v1`, `index_version: v1`. The design's `pgvector`, `redis`, `llm-judge`
+  verifier and `http://ollama:11434/v1` belong in deployment configs (Step 5.3).
+- **Reason:** a fresh checkout must run with no Docker, and the verifier must not call an LLM
+  unless asked. `eval.dataset` became `eval.splits_dir` per D3.
+
+### D12. `reranker` is a top-level config key
+- **Decision:** `reranker` sits next to `retrieval`, not inside it, as in design §7. This
+  corrects the nesting guessed in D11.
+- **Reason:** the PDF extraction lost the indentation; the design's layout is the reference.
+  The config hash changed as a result (expected).
