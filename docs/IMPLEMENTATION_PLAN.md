@@ -364,7 +364,9 @@ change.
 - **Goal:** batched local embeddings, cached by content.
 - **Design:** §8.4 Embedding at Scale.
 - **Build:** `ragkit/embed/sentence_transformers.py`, `ragkit/embed/cache.py`,
-  `ragkit/embed/openai_compat.py` (optional).
+  `ragkit/embed/presets.py`, `ragkit/embed/fingerprint.py`, `ragkit/embed/factory.py`,
+  `ragkit/stores/index_meta.py`; per-model and per-collection embedder config; torch from the
+  PyTorch CPU index (decisions D32-D37). `openai_compat.py` is optional and not built yet.
 - **Tests first:**
   - cache: second call for the same `(model_id, text)` returns the stored vector without calling
     the model (use a counting fake);

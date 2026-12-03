@@ -20,6 +20,9 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
 
 
+LONG_EMBEDDER = "embedder:\n  model: acme/long\n  dim: 384\n  max_seq_length: 1024\n"
+
+
 def load_yaml(tmp_path: Path, text: str) -> AppConfig:
     path = tmp_path / "cfg.yaml"
     path.write_text(text, encoding="utf-8")
@@ -45,7 +48,7 @@ def test_keep_together_max_tokens_defaults_to_the_embedder_limit_minus_64() -> N
 
 
 def test_the_default_follows_the_embedder_max_sequence_length(tmp_path: Path) -> None:
-    cfg = load_yaml(tmp_path, "embedder:\n  max_seq_length: 1024\n")
+    cfg = load_yaml(tmp_path, LONG_EMBEDDER)
     assert cfg.chunker_spec()["keep_together_max_tokens"] == 1024 - 64
 
 
@@ -56,7 +59,7 @@ def test_max_tokens_plus_64_must_fit_the_embedder_limit(tmp_path: Path) -> None:
 
 
 def test_a_longer_embedder_limit_allows_longer_chunks(tmp_path: Path) -> None:
-    text = "chunker:\n  max_tokens: 900\nembedder:\n  max_seq_length: 1024\n"
+    text = "chunker:\n  max_tokens: 900\n" + LONG_EMBEDDER
     assert load_yaml(tmp_path, text).chunker.max_tokens == 900
 
 

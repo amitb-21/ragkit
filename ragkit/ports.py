@@ -15,6 +15,7 @@ from ragkit.models import (
     Chunk,
     Completion,
     Document,
+    EmbedderFingerprint,
     Filter,
     Message,
     Query,
@@ -54,6 +55,11 @@ class Embedder(Protocol):
 
     @property
     def dim(self) -> int: ...
+
+    @property
+    def fingerprint(
+        self,
+    ) -> EmbedderFingerprint: ...  # identity of the vector space (index metadata)
 
     async def embed_documents(self, texts: Sequence[str]) -> np.ndarray: ...  # (n, dim), unit norm
 

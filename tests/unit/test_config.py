@@ -179,6 +179,8 @@ def _leaf_paths(data: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]
 
 
 def _mutate(value: Any, path: tuple[str, ...]) -> Any:
+    if path == ("collections",):
+        return {"x": {"embedder": {"type": "fake", "model": "fake", "dim": 8}}}
     if path == ("eval", "split"):
         return "test" if value != "test" else "dev"
     if path == ("chunker", "overlap"):
@@ -215,6 +217,10 @@ def test_hash_changes_when_any_value_changes() -> None:
         for key in path[:-1]:
             node = node[key]
         node[path[-1]] = _mutate(node[path[-1]], path)
+        if path in {("embedder", "dim"), ("embedder", "max_seq_length")}:
+            changed["embedder"]["model"] = "acme/custom"  # no longer a known model
+        if path == ("embedder", "trust_remote_code"):
+            changed["embedder"]["revision"] = "0" * 40
         assert AppConfig(**changed).config_hash() != base.config_hash(), path
 
 

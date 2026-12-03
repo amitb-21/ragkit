@@ -77,6 +77,18 @@ class Query:
 
 
 @dataclass(frozen=True)
+class EmbedderFingerprint:
+    """Everything that decides what a vector means: stored with each index, so vectors from a
+    different embedder are never mixed with it."""
+
+    model_id: str
+    dim: int
+    query_prefix: str = ""
+    document_prefix: str = ""
+    normalize: bool = True
+
+
+@dataclass(frozen=True)
 class Message:
     role: Literal["system", "user", "assistant"]
     content: str

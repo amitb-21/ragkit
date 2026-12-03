@@ -18,12 +18,25 @@ chunker:
   keep_together: []                  # regexes starting units that are never split, e.g. "Clause \d+"
   keep_together_max_tokens: null     # null: embedder.max_seq_length - 64
 
-embedder:                 # sentence-transformers | openai-compatible
-  type: sentence-transformers
-  model: BAAI/bge-small-en-v1.5
+embedder:
+  type: sentence-transformers        # sentence-transformers | fake
+  preset: bge-small-en-v1.5          # fills the settings below; any of them can be set to override
+  # preset: bge-base-en-v1.5 | e5-small-v2 | e5-base-v2 | nomic-embed-text-v1.5 (see below)
+  # model: BAAI/bge-small-en-v1.5
+  # dim: 384                         # checked against the loaded model
+  # max_seq_length: 512              # checked against the loaded model
+  # query_prefix: "Represent this sentence for searching relevant passages: "
+  # document_prefix: ""
+  # normalize: true
+  # trust_remote_code: false         # nomic needs true plus revision: <40-hex commit hash>
+  # revision: null                   # model repository revision
   batch_size: 64
   device: cpu
-  max_seq_length: 512                # bge-small truncates longer input silently
+  cache_path: data/embedding-cache.sqlite   # null switches the embedding cache off
+
+collections: {}                      # per-collection overrides, e.g.:
+  # legal-docs:
+  #   embedder: { preset: bge-base-en-v1.5 }
 
 vector_store: { type: faiss }        # faiss | pgvector (dsn from RAG__VECTOR_STORE__DSN)
 keyword_index: { type: bm25 }        # bm25 | postgres-fts

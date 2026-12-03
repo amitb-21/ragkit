@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from ragkit.models import EmbedderFingerprint
 from ragkit.registry import register
 
 _WORD = re.compile(r"\w+")
@@ -34,6 +35,10 @@ class FakeEmbedder:
     @property
     def dim(self) -> int:
         return self._dim
+
+    @property
+    def fingerprint(self) -> EmbedderFingerprint:
+        return EmbedderFingerprint(self.model_id, self._dim)
 
     def _embed(self, text: str) -> np.ndarray:
         words = _WORD.findall(text.lower())

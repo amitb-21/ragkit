@@ -254,3 +254,54 @@ document differ, the implementation plan wins.
 - **Reason:** on the handbook fixture `any` glued three unrelated subsections (Sick Leave,
   Bereavement, Holidays) into one chunk because Bereavement merged into a large Sick Leave.
   Now Bereavement and Holidays merge with each other and Sick Leave stays separate.
+
+## 2026-12-03 (Step 1.3)
+
+### D32. torch comes from the PyTorch CPU index on every platform
+- **Decision:** `pyproject.toml` takes `torch` from an explicit `pytorch-cpu` index
+  (`https://download.pytorch.org/whl/cpu`) through `tool.uv.sources`, with no platform marker.
+  `torch` and `sentence-transformers` are core dependencies. The lockfile resolves to
+  `torch 2.15.0+cpu` and contains no CUDA packages (`nvidia-*`, `triton`).
+- **Reason:** neither CI nor a fresh clone may download multi-gigabyte GPU builds.
+
+### D33. Per-model embedder settings, presets, and checks
+- **Decision:** `embedder` has `model`, `dim`, `max_seq_length`, `query_prefix`, `document_prefix`,
+  `normalize` (default true), `trust_remote_code` (default false) and `revision`. A `preset`
+  (bge-small/base-en-v1.5, e5-small/base-v2, nomic-embed-text-v1.5) fills the per-model settings
+  and any field next to it overrides them; a known model name alone gets its own settings; an
+  unknown model must state `dim` and starts with no prefixes. `dim` and `max_seq_length` are
+  checked at config load against the known models (values verified against each model's published
+  files by a `network` test) and again at embedder load against the loaded model. The fake
+  embedder skips the model checks.
+- **Reason:** models differ in ways that silently hurt quality (prefixes, truncation, dimension).
+
+### D34. Remote code needs an explicit opt-in and a pinned commit
+- **Decision:** the nomic preset does not turn `trust_remote_code` on. Loading it fails with a clear
+  message until `trust_remote_code: true` is set, and whenever it is on, `revision` must be a full
+  40-character commit hash; a warning is logged at load. Both rules are enforced at config load
+  and in the embedder constructor.
+- **Reason:** remote code runs arbitrary code from a model repository; pinning the commit makes it
+  reviewable and stops it changing under us.
+
+### D35. Embedding cache key and the embedder fingerprint
+- **Decision:** the cache key is `sha256` of model ID, dimension, role (query or document), that
+  role's prefix, `normalize` and the text, so a changed prefix or role never reuses a vector.
+  `EmbedderFingerprint` (model ID, dim, both prefixes, normalize) is a new model type and a new
+  `Embedder.fingerprint` property. Batches are sorted by character length (shortest first) and the
+  rows are returned in input order. Inference runs in a worker thread.
+- **Reason:** design 8.4 keys on `model_id + text`, but vectors also depend on these other settings.
+
+### D36. Per-collection embedder and the index metadata store
+- **Decision:** `collections.<name>.embedder` replaces the global embedder wholesale (it is not
+  merged field by field); other collections use the global one. Chunk limits and the keep-together
+  default are checked against each collection's embedder. `IndexMetaStore` (SQLite) records each
+  index's fingerprint: `bind` before adding (records on first use, refuses a different embedder),
+  `check` before querying; the error says to re-index. Index names are `collection@index_version`.
+  Wiring `bind` and `check` into the stores and the pipeline comes in steps 1.4 and 1.6.
+- **Reason:** vectors from different embedders are not comparable; without this check a mismatch
+  returns poor results with no error. The vector stores do not exist yet.
+
+### D37. Not built in this step
+- **Decision:** the optional `openai_compat.py` embedder is not built; `embedder.type` accepts
+  `sentence-transformers` and `fake`.
+- **Reason:** optional in the plan; no step needs it yet.

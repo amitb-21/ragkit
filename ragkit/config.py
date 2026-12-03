@@ -26,6 +26,15 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
+from ragkit.embed.presets import (
+    BGE_QUERY_PREFIX,
+    DEFAULT_PRESET,
+    PRESETS,
+    EmbedderPreset,
+    check_remote_code,
+    preset_for_model,
+)
+
 
 class ConfigError(ValueError):
     """The configuration is missing, malformed or invalid."""
@@ -84,12 +93,85 @@ class ChunkerConfig(_Section):
 
 
 class EmbedderConfig(_Section):
-    type: str = "sentence-transformers"
+    """One embedding model and everything that must match it.
+
+    ``preset`` (a key of ``ragkit.embed.presets.PRESETS``) fills model, dim, max_seq_length and the
+    prefixes; any field set next to it wins. A section that names a known ``model`` without a
+    preset gets that model's settings; one with neither gets the default preset; an unknown model
+    must state its ``dim`` and starts with no prefixes.
+    """
+
+    type: str = "sentence-transformers"  # sentence-transformers | fake
     model: str = "BAAI/bge-small-en-v1.5"
+    dim: int = Field(default=384, gt=0)  # checked against the loaded model
+    max_seq_length: int = Field(default=512, gt=0)  # checked against the loaded model
+    query_prefix: str = BGE_QUERY_PREFIX
+    document_prefix: str = ""
+    normalize: bool = True
+    trust_remote_code: bool = False  # runs code from the model repository; needs a pinned revision
+    revision: str | None = None  # model repository revision; a commit hash if trust_remote_code
     batch_size: int = Field(default=64, gt=0)
     device: str = "cpu"
-    max_seq_length: int = Field(default=512, gt=0)  # longer input is silently truncated
+    cache_path: str | None = "data/embedding-cache.sqlite"  # None switches the cache off
     api_key: SecretStr | None = _secret()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _expand_preset(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        values = dict(data)
+        name = values.pop("preset", None)
+        if name is not None:
+            if name not in PRESETS:
+                raise ValueError(
+                    f"unknown preset {name!r}; available: {', '.join(sorted(PRESETS))}"
+                )
+            base: EmbedderPreset | None = PRESETS[name]
+        elif "model" in values:
+            base = preset_for_model(values["model"])
+        else:
+            base = PRESETS[DEFAULT_PRESET]
+        if base is not None:
+            filled: dict[str, Any] = {
+                "model": base.model,
+                "dim": base.dim,
+                "max_seq_length": base.max_seq_length,
+                "query_prefix": base.query_prefix,
+                "document_prefix": base.document_prefix,
+            }
+        else:
+            if "dim" not in values:
+                raise ValueError(
+                    f"embedder.dim is required for model {values['model']!r}, which has no preset"
+                )
+            filled = {"query_prefix": "", "document_prefix": ""}
+        return {**filled, **values}
+
+    @model_validator(mode="after")
+    def _check_against_the_known_model(self) -> EmbedderConfig:
+        if self.type != "sentence-transformers":
+            return self
+        known = preset_for_model(self.model)
+        if known is not None:
+            if self.dim != known.dim:
+                raise ValueError(
+                    f"embedder.dim ({self.dim}) does not match {self.model}, which produces "
+                    f"{known.dim}-dimensional vectors"
+                )
+            if self.max_seq_length != known.max_seq_length:
+                raise ValueError(
+                    f"embedder.max_seq_length ({self.max_seq_length}) does not match "
+                    f"{self.model}, whose maximum sequence length is {known.max_seq_length}"
+                )
+        check_remote_code(self.model, self.trust_remote_code, self.revision)
+        return self
+
+
+class CollectionConfig(_Section):
+    """Per-collection overrides. The embedder section replaces the global one wholesale."""
+
+    embedder: EmbedderConfig | None = None
 
 
 class VectorStoreConfig(_Section):
@@ -171,6 +253,7 @@ class AppConfig(BaseSettings):
     loaders: list[LoaderConfig] = Field(default_factory=_default_loaders)
     chunker: ChunkerConfig = ChunkerConfig()
     embedder: EmbedderConfig = EmbedderConfig()
+    collections: dict[str, CollectionConfig] = Field(default_factory=dict)
     vector_store: VectorStoreConfig = VectorStoreConfig()
     keyword_index: KeywordIndexConfig = KeywordIndexConfig()
     retrieval: RetrievalConfig = RetrievalConfig()
@@ -193,39 +276,53 @@ class AppConfig(BaseSettings):
         # Environment wins over the YAML values passed in as init arguments.
         return (env_settings, init_settings)
 
+    def embedder_for(self, collection: str | None) -> EmbedderConfig:
+        """The collection's own embedder if it overrides one, else the global embedder."""
+        override = self.collections.get(collection) if collection is not None else None
+        return override.embedder if override is not None and override.embedder else self.embedder
+
+    def index_name(self, collection: str | None = None) -> str:
+        """``collection@index_version``, the name of the index in the stores."""
+        return f"{collection or self.collection}@{self.index_version}"
+
     @model_validator(mode="after")
     def _chunks_fit_the_embedder(self) -> AppConfig:
-        limit = self.embedder.max_seq_length
-        model = self.embedder.model
-        room = limit - HEADER_ALLOWANCE_TOKENS
-        if self.chunker.max_tokens > room:
-            raise ValueError(
-                f"chunker.max_tokens ({self.chunker.max_tokens}) + {HEADER_ALLOWANCE_TOKENS} "
-                f"exceeds the embedder's max sequence length ({limit}, set by "
-                f"embedder.max_seq_length for {model}); longer input is silently truncated, so "
-                f"a chunk's embedding would cover only its start"
-            )
+        embedders = [("", self.embedder)] + [
+            (f"collections.{name}.embedder: ", coll.embedder)
+            for name, coll in self.collections.items()
+            if coll.embedder is not None
+        ]
         keep = self.chunker.keep_together_max_tokens
-        if keep is not None:
-            if keep > room:
+        for where, embedder in embedders:
+            limit = embedder.max_seq_length
+            room = limit - HEADER_ALLOWANCE_TOKENS
+            if self.chunker.max_tokens > room:
                 raise ValueError(
-                    f"chunker.keep_together_max_tokens ({keep}) + {HEADER_ALLOWANCE_TOKENS} "
-                    f"exceeds the embedder's max sequence length ({limit})"
+                    f"{where}chunker.max_tokens ({self.chunker.max_tokens}) + "
+                    f"{HEADER_ALLOWANCE_TOKENS} exceeds the embedder's max sequence length "
+                    f"({limit}, set by embedder.max_seq_length for {embedder.model}); longer "
+                    "input is silently truncated, so a chunk's embedding would cover only its start"
                 )
-            if keep < self.chunker.max_tokens:
+            if keep is not None and keep > room:
                 raise ValueError(
-                    f"chunker.keep_together_max_tokens ({keep}) must be at least "
-                    f"chunker.max_tokens ({self.chunker.max_tokens})"
+                    f"{where}chunker.keep_together_max_tokens ({keep}) + "
+                    f"{HEADER_ALLOWANCE_TOKENS} exceeds the embedder's max sequence length "
+                    f"({limit})"
                 )
+        if keep is not None and keep < self.chunker.max_tokens:
+            raise ValueError(
+                f"chunker.keep_together_max_tokens ({keep}) must be at least "
+                f"chunker.max_tokens ({self.chunker.max_tokens})"
+            )
         return self
 
-    def chunker_spec(self) -> dict[str, Any]:
-        """The chunker settings as a registry spec, with the keep-together cap resolved."""
+    def chunker_spec(self, collection: str | None = None) -> dict[str, Any]:
+        """The chunker settings as a registry spec, with the keep-together cap resolved from the
+        collection's embedder (the global one if the collection does not override it)."""
         spec: dict[str, Any] = self.chunker.model_dump()
         if spec["keep_together_max_tokens"] is None:
-            spec["keep_together_max_tokens"] = (
-                self.embedder.max_seq_length - HEADER_ALLOWANCE_TOKENS
-            )
+            limit = self.embedder_for(collection).max_seq_length
+            spec["keep_together_max_tokens"] = limit - HEADER_ALLOWANCE_TOKENS
         return spec
 
     def config_hash(self) -> str:
@@ -245,23 +342,53 @@ def _is_secret_annotation(annotation: Any) -> bool:
     return False
 
 
+def _model_in(annotation: Any) -> tuple[type[BaseModel] | None, bool]:
+    """The pydantic model inside an annotation (through ``X | None`` and ``dict[str, X]``), and
+    whether it is the value type of a dict."""
+    origin = get_origin(annotation)
+    if origin is Union or origin is types.UnionType:
+        for arg in get_args(annotation):
+            model, in_dict = _model_in(arg)
+            if model is not None:
+                return model, in_dict
+    elif origin is dict:
+        args = get_args(annotation)
+        if len(args) == 2:
+            model, _ = _model_in(args[1])
+            if model is not None:
+                return model, True
+    elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation, False
+    return None, False
+
+
 def _secret_paths(model: type[BaseModel], prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    """Dotted paths of every secret field; ``*`` stands for a key of a dict of sections."""
     paths: set[tuple[str, ...]] = set()
     for name, field in model.model_fields.items():
         annotation = field.annotation
         if _is_secret_annotation(annotation):
             paths.add((*prefix, name))
-        elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
-            paths |= _secret_paths(annotation, (*prefix, name))
+            continue
+        nested, in_dict = _model_in(annotation)
+        if nested is not None:
+            where = (*prefix, name, "*") if in_dict else (*prefix, name)
+            paths |= _secret_paths(nested, where)
     return paths
 
 
-def _has_path(data: Any, path: tuple[str, ...]) -> bool:
-    for key in path:
-        if not isinstance(data, dict) or key not in data:
-            return False
-        data = data[key]
-    return True
+def _matches(data: Any, path: tuple[str, ...], seen: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    """Concrete paths in ``data`` that match ``path`` (where ``*`` matches any dict key)."""
+    if not path:
+        return [seen]
+    if not isinstance(data, dict):
+        return []
+    head, rest = path[0], path[1:]
+    if head == "*":
+        return [m for key, value in data.items() for m in _matches(value, rest, (*seen, str(key)))]
+    if head in data:
+        return _matches(data[head], rest, (*seen, head))
+    return []
 
 
 def _format_validation_error(source: str, error: ValidationError) -> ConfigError:
@@ -271,7 +398,7 @@ def _format_validation_error(source: str, error: ValidationError) -> ConfigError
         if item["type"] == "extra_forbidden":
             lines.append(f"  - {where}: unknown key")
         else:
-            lines.append(f"  - {where}: {item['msg']}")
+            lines.append(f"  - {where}: {str(item['msg']).removeprefix('Value error, ')}")
     return ConfigError("\n".join(lines))
 
 
@@ -297,11 +424,12 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         if not isinstance(data, dict):
             raise ConfigError(f"Configuration file {file} must contain a mapping at the top level")
         for secret in sorted(_secret_paths(AppConfig)):
-            if _has_path(data, secret):
-                dotted = ".".join(secret)
+            for found in _matches(data, secret):
+                dotted = ".".join(found)
+                variable = "RAG__" + "__".join(part.upper().replace("-", "_") for part in found)
                 raise ConfigError(
-                    f"Secret '{dotted}' must come from the environment "
-                    f"(RAG__{'__'.join(part.upper() for part in secret)}), not from {file}"
+                    f"Secret '{dotted}' must come from the environment ({variable}), "
+                    f"not from {file}"
                 )
     try:
         return AppConfig(**data)
