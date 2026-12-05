@@ -1126,10 +1126,12 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "filelock" },
+    { name = "httpx" },
     { name = "numpy" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pypdf" },
+    { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "selectolax" },
     { name = "sentence-transformers" },
@@ -1189,6 +1191,7 @@ requires-dist = [
     { name = "faiss-cpu", marker = "extra == 'faiss'", specifier = ">=1.8" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "filelock", specifier = ">=3.12" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "httpx", marker = "extra == 'connectors'", specifier = ">=0.27" },
     { name = "huggingface-hub", marker = "extra == 'eval'", specifier = ">=0.26" },
     { name = "numpy", specifier = ">=2.0" },
@@ -1199,6 +1202,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pypdf", specifier = ">=7.2.0" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0" },
     { name = "selectolax", specifier = ">=1.0.2" },

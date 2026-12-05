@@ -55,11 +55,25 @@ generation:
   max_answer_tokens: 500
   abstain_threshold: 0.15            # calibrated on the dev set
 
-llm:                                 # works with hosted APIs, vLLM and Ollama
+llm:                                 # OpenAI by default; configs/ollama.yaml for a local model
   type: openai-compatible
-  base_url: http://localhost:11434/v1
-  model: llama3.1:8b
+  base_url: https://api.openai.com/v1
+  model: gpt-6-luna
+  use_api_key: true                  # the key comes from RAG__LLM__API_KEY (.env)
   timeout_s: 60
+  max_concurrency: 4
+  max_retries: 4                     # on 429 and 5xx, with backoff and jitter
+  max_tokens_param: max_completion_tokens   # max_tokens for servers that only know that
+  reasoning_effort: none             # null: do not send it
+  prices:                            # US dollars per million tokens
+    # OpenAI standard tier, prompts up to 272K tokens, read on 2026-12-05 from
+    # https://developers.openai.com/api/docs/pricing
+    # https://developers.openai.com/api/docs/models/gpt-6-luna (cache writes: 1.25 x input)
+    gpt-6-luna:
+      input_usd_per_mtok: 0.10
+      cached_input_usd_per_mtok: 0.01
+      cache_write_usd_per_mtok: 0.125
+      output_usd_per_mtok: 0.50
 
 verifier: { type: none }             # none | nli | llm-judge
 cache: { type: memory }              # memory | redis (url from RAG__CACHE__URL)

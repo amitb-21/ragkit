@@ -18,6 +18,12 @@ settings.load_profile("ragkit")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def _no_dot_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command line reads ``.env``; a test must never pick up the real one."""
+    monkeypatch.setenv("RAGKIT_ENV_FILE", "")
+
+
 @pytest.fixture
 def fixtures_dir() -> Path:
     return FIXTURES

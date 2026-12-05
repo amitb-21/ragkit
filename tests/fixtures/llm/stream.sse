@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":"gpt-6-luna-snapshot","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":"gpt-6-luna-snapshot","choices":[{"index":0,"delta":{"content":"Within "},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":"gpt-6-luna-snapshot","choices":[{"index":0,"delta":{"content":"three "},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":"gpt-6-luna-snapshot","choices":[{"index":0,"delta":{"content":"days."},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":"gpt-6-luna-snapshot","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":"gpt-6-luna-snapshot","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":3,"total_tokens":53}}
+
+data: [DONE]
+

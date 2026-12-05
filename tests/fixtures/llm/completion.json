@@ -1,0 +1,20 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "created": 1796428800,
+  "model": "gpt-6-luna-snapshot",
+  "choices": [
+    {
+      "index": 0,
+      "message": { "role": "assistant", "content": "Within three days [1].", "refusal": null },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 2000,
+    "completion_tokens": 100,
+    "total_tokens": 2100,
+    "prompt_tokens_details": { "cached_tokens": 1000, "cache_write_tokens": 400, "audio_tokens": 0 },
+    "completion_tokens_details": { "reasoning_tokens": 0 }
+  }
+}

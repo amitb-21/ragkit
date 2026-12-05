@@ -577,3 +577,31 @@ document differ, the implementation plan wins.
   `b2-hybrid`; `--config-name` picks others) on `dev`, against the first as baseline. Paired
   nDCG@10 and Recall@100 differences and the questions that gained or lost every relevant document
   in the top 10 need the local per-question outputs. Runs from different commits are flagged.
+
+## 2026-12-05 (Step 3.1)
+
+### D74. OpenAI is the default LLM; Ollama is a config
+- **Decision** (user): `llm` defaults to `https://api.openai.com/v1` with `gpt-6-luna`, the
+  cheapest current model that is not deprecated (`gpt-5-nano` is cheaper but deprecated).
+  `configs/ollama.yaml` selects a local model. This differs from design 7 and the plan, which say
+  Ollama by default.
+- **Prices** per million tokens, standard tier up to 272K prompt tokens, read on 2026-12-05 from
+  https://developers.openai.com/api/docs/pricing and
+  https://developers.openai.com/api/docs/models/gpt-6-luna: input $0.10, cached input $0.01,
+  cache write $0.125 (1.25 x input), output $0.50.
+- `reasoning_effort: none`, so no reasoning tokens use up the answer's token limit.
+- The judge's `llm` section is unchanged (a local placeholder) until step 4.4.
+
+### D75. `.env`
+- **Decision:** commands read the `RAG__` entries of `./.env` (or the file `RAGKIT_ENV_FILE`
+  names; empty for none). The environment beats it and it beats the YAML. Empty entries are
+  ignored. The library reads it only when asked (`load_config(env_file=...)`), and tests never do.
+
+### D76. LLM client behaviour
+- **Decision:** 429, 5xx and failed connections are retried (backoff 0.5 s doubling, up to 30 s,
+  with jitter; `Retry-After` wins). A request that timed out is not retried, because it may still be
+  billed. Cost is unknown, not zero, for a model without a price or a call without usage.
+- A key is sent only over https or to this machine; `use_api_key: false` never sends it. Keys are
+  removed from error messages, and tracebacks do not show local variables.
+- `Completion` is unchanged; the client returns a subclass with cached tokens and cost.
+

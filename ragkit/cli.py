@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import sys
+import time
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -14,15 +16,30 @@ import typer
 from ragkit import registry
 from ragkit.config import AppConfig, load_config
 from ragkit.embed.factory import build_embedder
+from ragkit.generate.llm.base import BaseLLMClient, MeteredCompletion, Usage
+from ragkit.generate.llm.factory import build_llm
+from ragkit.generate.llm.openai_compat import OpenAICompatibleClient
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.loaders import load_path
 from ragkit.ingest.pipeline import IngestPipeline, discover_files, read_documents
-from ragkit.models import Chunk, Document, ScoredChunk
-from ragkit.ports import Chunker, Loader
+from ragkit.models import Chunk, Completion, Document, Message, ScoredChunk
+from ragkit.ports import Chunker, LLMClient, Loader
 from ragkit.retrieve.search import dense_search, rebuild_keyword_index
 from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
 
-app = typer.Typer(add_completion=False, no_args_is_help=True, help="ragkit command line.")
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="ragkit command line.",
+    pretty_exceptions_show_locals=False,  # a traceback must never print a key
+)
+
+
+def _config(path: str | Path | None = None) -> AppConfig:
+    """The configuration for a command: YAML, ``.env`` in the working directory (or the file
+    ``RAGKIT_ENV_FILE`` names; empty for none) and the environment."""
+    env_file = os.environ.get("RAGKIT_ENV_FILE", ".env")
+    return load_config(path, env_file=env_file or None)
 
 
 @app.callback()
@@ -100,15 +117,15 @@ def debug_chunk(
     ] = None,
 ) -> None:
     """Load a document, chunk it, and print every chunk with its token count and heading path."""
-    spec = load_config().chunker_spec()
-    spec["type"] = chunker
-    if max_tokens is not None:
-        spec["max_tokens"] = max_tokens
-    if min_tokens is not None:
-        spec["min_tokens"] = min_tokens
-    if tokenizer is not None:
-        spec["tokenizer"] = tokenizer
     try:
+        spec = _config().chunker_spec()
+        spec["type"] = chunker
+        if max_tokens is not None:
+            spec["max_tokens"] = max_tokens
+        if min_tokens is not None:
+            spec["min_tokens"] = min_tokens
+        if tokenizer is not None:
+            spec["tokenizer"] = tokenizer
         built: Chunker = registry.create("chunker", spec)
         for doc in load_path(path):
             chunks = built.split(doc)
@@ -174,7 +191,7 @@ def ingest(
 ) -> None:
     """Load, chunk, embed and index documents."""
     try:
-        loaded = load_config(config)
+        loaded = _config(config)
         code = asyncio.run(_ingest(loaded, collection or loaded.collection, paths))
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
@@ -211,7 +228,7 @@ def search(
 ) -> None:
     """Print the best chunks for a question, with heading path and score."""
     try:
-        loaded = load_config(config)
+        loaded = _config(config)
         name = collection or loaded.collection
         results = asyncio.run(_search(loaded, name, question, mode, k))
     except ValueError as exc:
@@ -239,7 +256,7 @@ def bench_prepare(
     from eval.benchmarks import beir  # needs the 'eval' extra; only for bench commands
 
     try:
-        report = beir.prepare(name, data_dir, Path(load_config(config).eval.splits_dir))
+        report = beir.prepare(name, data_dir, Path(_config(config).eval.splits_dir))
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -282,7 +299,7 @@ def bench_run(
     from eval.benchmarks import beir
 
     try:
-        loaded = load_config(config)
+        loaded = _config(config)
         adapter = beir.adapter_for(name, data_dir, Path(loaded.eval.splits_dir))
         result = asyncio.run(
             runner.run_benchmark(
@@ -334,6 +351,43 @@ def bench_report(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(report.render(built))
+
+
+@app.command("llm-ping")
+def llm_ping(config: ConfigOption = None) -> None:
+    """Send one very short request to the configured LLM and show its tokens and cost."""
+    messages = [Message("user", "Reply with the single word: pong")]
+    max_tokens = 20
+
+    async def ping(client: LLMClient) -> Completion:
+        try:
+            return await client.complete(messages, max_tokens=max_tokens)
+        finally:
+            if isinstance(client, OpenAICompatibleClient):
+                await client.aclose()
+
+    try:
+        settings = _config(config).llm
+        client = build_llm(settings)
+        typer.echo(f"model: {settings.model} at {settings.base_url}")
+        if isinstance(client, BaseLLMClient):
+            # generous: a token is rarely shorter than 3 characters, and chat templates add some
+            prompt = sum(len(m.content) for m in messages) // 3 + 60
+            worst = client.cost(Usage(prompt, max_tokens, cache_write_tokens=prompt))
+            price = "unknown (no price configured)" if worst is None else f"at most ${worst:.6f}"
+            typer.echo(f"estimated cost: {price} ({prompt} input, {max_tokens} output tokens)")
+        started = time.perf_counter()
+        done = asyncio.run(ping(client))
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    elapsed = time.perf_counter() - started
+    typer.echo(f"reply: {done.text.strip()}")
+    typer.echo(f"model reported: {done.model_id}   finish: {done.finish_reason}")
+    cached = done.cached_input_tokens if isinstance(done, MeteredCompletion) else 0
+    typer.echo(f"tokens: input {done.input_tokens} (cached {cached}), output {done.output_tokens}")
+    cost = done.cost_usd if isinstance(done, MeteredCompletion) else None
+    typer.echo(f"cost: {'unknown' if cost is None else f'${cost:.6f}'}   time: {elapsed:.1f} s")
 
 
 if __name__ == "__main__":

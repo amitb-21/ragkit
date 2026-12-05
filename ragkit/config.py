@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import types
 from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin
 
 import yaml
+from dotenv import dotenv_values
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -237,12 +239,39 @@ class GenerationConfig(_Section):
     abstain_threshold: float = 0.15  # calibrated on the dev set
 
 
+class ModelPriceConfig(_Section):
+    """US dollars per million tokens."""
+
+    input_usd_per_mtok: float = Field(ge=0)
+    cached_input_usd_per_mtok: float = Field(ge=0)
+    cache_write_usd_per_mtok: float = Field(ge=0)
+    output_usd_per_mtok: float = Field(ge=0)
+
+
+def _default_prices() -> dict[str, ModelPriceConfig]:
+    # Standard tier, prompts up to 272K tokens. Read on 2026-12-05 from
+    # https://developers.openai.com/api/docs/pricing and .../docs/models/gpt-6-luna
+    luna = ModelPriceConfig(
+        input_usd_per_mtok=0.10,
+        cached_input_usd_per_mtok=0.01,
+        cache_write_usd_per_mtok=0.125,
+        output_usd_per_mtok=0.50,
+    )
+    return {"gpt-6-luna": luna}
+
+
 class LLMConfig(_Section):
     type: str = "openai-compatible"
-    base_url: str = "http://localhost:11434/v1"
-    model: str = "llama3.1:8b"
+    base_url: str = "https://api.openai.com/v1"
+    model: str = "gpt-6-luna"
     api_key: SecretStr | None = _secret()
+    use_api_key: bool = True  # false: never send it, for example to a local server
     timeout_s: float = Field(default=60, gt=0)
+    max_concurrency: int = Field(default=4, gt=0)
+    max_retries: int = Field(default=4, ge=0)
+    max_tokens_param: Literal["max_completion_tokens", "max_tokens"] = "max_completion_tokens"
+    reasoning_effort: str | None = "none"  # null: do not send it
+    prices: dict[str, ModelPriceConfig] = Field(default_factory=_default_prices)
 
 
 class VerifierConfig(_Section):
@@ -256,7 +285,7 @@ class CacheConfig(_Section):
 
 class JudgeConfig(_Section):
     type: str = "llm-judge"
-    llm: LLMConfig = LLMConfig(model="judge-model")
+    llm: LLMConfig = LLMConfig(base_url="http://localhost:11434/v1", model="judge-model")
 
 
 class EvalConfig(_Section):
@@ -472,18 +501,39 @@ def _read_file(file: Path, children: tuple[Path, ...] = ()) -> dict[str, Any]:
     return _merge(_read_file(file.parent / parent, (*children, file.resolve())), data)
 
 
-def load_config(path: str | Path | None = None) -> AppConfig:
+def _read_env_file(file: Path) -> dict[str, Any]:
+    """The ``RAG__`` entries of a ``.env`` file as nested settings. Empty entries and entries the
+    environment already sets are left out; other names are not ours."""
+    if not file.is_file():
+        return {}
+    present = {name.upper() for name in os.environ}
+    data: dict[str, Any] = {}
+    for name, value in dotenv_values(file, encoding="utf-8").items():
+        if not name.upper().startswith("RAG__") or not value or name.upper() in present:
+            continue
+        *parents, leaf = name.lower().split("__")[1:]
+        node = data
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[leaf] = value
+    return data
+
+
+def load_config(path: str | Path | None = None, *, env_file: str | Path | None = None) -> AppConfig:
     """Load configuration from ``path`` (YAML) with environment overrides applied.
 
     A file may name another in ``extends`` and state only what differs from it. With no path, only
-    defaults and environment variables are used. All problems are reported in one
-    :class:`ConfigError`.
+    defaults and environment variables are used. ``env_file`` adds the ``RAG__`` entries of a
+    ``.env`` file: the environment beats it, and it beats the YAML. All problems are reported in
+    one :class:`ConfigError`.
     """
     data: dict[str, Any] = {}
     source = "defaults"
     if path is not None:
         source = str(Path(path))
         data = _read_file(Path(path))
+    if env_file is not None:
+        data = _merge(data, _read_env_file(Path(env_file)))
     try:
         return AppConfig(**data)
     except ValidationError as exc:

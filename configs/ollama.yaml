@@ -1,0 +1,15 @@
+# A local model through Ollama's OpenAI-compatible endpoint; no key is sent and nothing is paid.
+extends: base.yaml
+llm:
+  base_url: http://localhost:11434/v1
+  model: llama3.2                    # any model from `ollama list`
+  use_api_key: false
+  timeout_s: 300                     # the first request also loads the model
+  max_tokens_param: max_tokens
+  reasoning_effort: null
+  prices:
+    llama3.2:
+      input_usd_per_mtok: 0
+      cached_input_usd_per_mtok: 0
+      cache_write_usd_per_mtok: 0
+      output_usd_per_mtok: 0
