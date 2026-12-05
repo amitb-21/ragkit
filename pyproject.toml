@@ -39,6 +39,7 @@ dev = [
     "pre-commit>=4.0",
     "types-pyyaml>=6.0.12.20261122",
     "bm25s>=0.3.17",
+    "pytrec-eval-terrier>=0.5.11",
 ]
 
 [build-system]

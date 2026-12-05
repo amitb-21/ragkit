@@ -441,3 +441,25 @@ document differ, the implementation plan wins.
 - **Decision:** the test profile sets `print_blob=True`. The intermittent loader property test was
   reproduced as a Hypothesis deadline error (362 ms against 200 ms, 10 ms on replay). The deadline
   is unchanged pending the owner's decision.
+
+## 2026-12-05 (Step 2.1)
+
+### D54. Metric definitions
+- **Decision:** retrieval metrics take a ranked list of IDs and an ID-to-grade map; grade 0 or
+  missing is not relevant. A question with nothing relevant raises instead of scoring 0, so the
+  caller leaves it out of retrieval averages. A ranking that repeats an ID is refused. nDCG uses the
+  design's exponential gain by default and offers `gain="linear"` (trec_eval, published BEIR
+  numbers); they differ only on graded labels. Span offsets are half-open: a chunk containing a
+  whole span scores 2, one overlapping it 1. Recall and ideal DCG over spans count every relevant
+  chunk in the index. Abstention ratios with an empty denominator are `None`.
+- **Open for step 2.3:** which gain to report for NFCorpus.
+
+### D55. Statistics
+- **Decision:** percentile bootstrap, 10,000 resamples, seed 0, drawn in blocks to bound memory
+  (same result). `paired_bootstrap` resamples the differences, which equals the design's code.
+  Cohen's kappa is unweighted and raises when both raters use one single label for everything.
+
+### D56. Schemas and oracle
+- **Decision:** `EvidenceSpan` without offsets is document-level evidence with a `relevance` grade.
+  `RunRecord` has no defaults, so a results row cannot omit a required field. The test oracle for
+  nDCG, recall and reciprocal rank is `pytrec_eval-terrier`, a dev-only dependency.
