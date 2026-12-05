@@ -223,5 +223,45 @@ def search(
         _print_result(rank, result)
 
 
+bench = typer.Typer(no_args_is_help=True, help="Public benchmarks.")
+app.add_typer(bench, name="bench")
+
+
+@bench.command("prepare")
+def bench_prepare(
+    name: Annotated[str, typer.Argument(help="Benchmark, for example beir-scifact.")],
+    data_dir: Annotated[
+        Path, typer.Option("--data-dir", help="Where datasets are kept (git-ignored).")
+    ] = Path("data/benchmarks"),
+    config: ConfigOption = None,
+) -> None:
+    """Download a benchmark, convert it, and freeze or verify its dev/test split."""
+    from eval.benchmarks import beir  # needs the 'eval' extra; only for bench commands
+
+    try:
+        report = beir.prepare(name, data_dir, Path(load_config(config).eval.splits_dir))
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    state = "downloaded" if report.downloaded else "already downloaded"
+    typer.echo(
+        f"{report.name} ({report.source['repo']} @ {report.source['revision'][:7]}, {state})"
+    )
+    typer.echo(f"documents: {report.documents} ({report.empty_documents} with no text)")
+    typer.echo(
+        f"queries: {report.queries} with a relevant document "
+        f"({report.queries_without_relevant} judged queries without one left out)"
+    )
+    if report.judged_documents_missing:
+        typer.echo(
+            f"warning: {report.judged_documents_missing} documents judged relevant are not in "
+            "the corpus",
+            err=True,
+        )
+    typer.echo(f"dev: {report.dev}   test: {report.test}")
+    action = "created" if report.split_created else "unchanged"
+    typer.echo(f"split file: {report.split_path.as_posix()} ({action})")
+
+
 if __name__ == "__main__":
     app()

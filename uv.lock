@@ -1148,6 +1148,8 @@ connectors = [
 ]
 eval = [
     { name = "datasets" },
+    { name = "huggingface-hub" },
+    { name = "pyarrow" },
 ]
 faiss = [
     { name = "faiss-cpu" },
@@ -1187,10 +1189,12 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "filelock", specifier = ">=3.12" },
     { name = "httpx", marker = "extra == 'connectors'", specifier = ">=0.27" },
+    { name = "huggingface-hub", marker = "extra == 'eval'", specifier = ">=0.26" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pgvector", marker = "extra == 'pgvector'", specifier = ">=0.3" },
     { name = "playwright", marker = "extra == 'connectors'", specifier = ">=1.47" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'pgvector'", specifier = ">=3.2" },
+    { name = "pyarrow", marker = "extra == 'eval'", specifier = ">=17" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pypdf", specifier = ">=7.2.0" },

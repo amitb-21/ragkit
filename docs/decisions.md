@@ -484,3 +484,28 @@ document differ, the implementation plan wins.
 - **Decision:** compare chunkers on document-level metrics, span recall at an equal token budget
   and answer quality. The token-budget span-recall metric is built in step 9.3.
 
+## 2026-12-05 (Step 2.2)
+
+### D61. BEIR source and layout
+- **Decision:** corpus and queries come as Parquet from `BeIR/<name>`, test judgments from
+  `BeIR/<name>-qrels/test.tsv`, each pinned to a commit hash, converted once into
+  `data/benchmarks/<name>/{corpus.jsonl, queries.jsonl, qrels.tsv}`. All three are CC BY-SA 4.0
+  and are not committed. `huggingface-hub` and `pyarrow` are listed in the `eval` extra.
+- **Counts (match the dataset cards):** SciFact 5,183 documents and 300 queries; NFCorpus 3,633
+  and 323; FiQA 57,638 and 648 (38 FiQA documents have neither title nor text).
+
+### D62. Evaluation queries and documents
+- **Decision:** the evaluation queries are those with at least one positive judgment. A document
+  with a title but no text uses the title as its text, so it can be retrieved. Evidence is
+  document-level with the benchmark's score as `relevance`. BEIR's `score()` returns nothing: it
+  has no answer-level scorer.
+
+### D63. Frozen splits
+- **Decision:** queries are ordered by SHA-256 of `"0:<id>"`; the first 30% (rounded) are dev:
+  SciFact 90/210, NFCorpus 97/226, FiQA 194/454. An existing split file is never rewritten; data
+  or revision that does not match it is an error.
+
+### D64. `bench prepare` does not build an index
+- **Decision:** it downloads, converts and freezes the split. The index depends on the config, so
+  the runner (step 2.3) builds or reuses it (design 13.5, step 2). Design 15.2's comment says
+  prepare builds the index.
