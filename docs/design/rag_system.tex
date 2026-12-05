@@ -781,13 +781,13 @@ class RAGPipeline:
             top = await self.reranker.rerank(query.text, candidates, top_n=self.cfg.context_chunks)
         if not top or top[0].score < self.cfg.abstain_threshold:
             return Answer.not_found(query, evidence=top)
-        messages = self.prompt.build(query.text, top)
+        messages, used = self.prompt.build(query.text, top)   # used: chunks that fit
         with self.tracer.span("generate"):
             completion = await self.llm.complete(messages, max_tokens=self.cfg.max_answer_tokens)
         with self.tracer.span("verify"):
-            cited = {i + 1: sc.chunk for i, sc in enumerate(top)}
+            cited = {i + 1: sc.chunk for i, sc in enumerate(used)}  # [n] -> chunk
             verification = await self.verifier.verify(completion.text, cited)
-        return Answer.build(query, completion, top, verification, self.tracer.summary())
+        return Answer.build(query, completion, used, verification, self.tracer.summary())
 \end{lstlisting}
 
 The library is usable without any service:
@@ -863,7 +863,9 @@ retrieval:
 reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2 }
 
 generation:
+  prompt: answer_v1                  # versioned file in ragkit/generate/prompts/
   context_chunks: 5
+  context_max_tokens: 3000           # lowest-ranked chunks dropped first; best always kept
   max_answer_tokens: 500
   abstain_threshold: 0.15            # calibrated on the dev split
 llm:                                 # OpenAI by default; configs/ollama.yaml for local
@@ -874,7 +876,7 @@ llm:                                 # OpenAI by default; configs/ollama.yaml fo
   timeout_s: 60                      # Ollama config uses 300: first call loads the model
   max_concurrency: 4
   max_retries: 4                     # 429, 5xx, connection errors; never 400 or timeout
-  prices: { input: 0.10, cached_input: 0.01, output: 0.50 }   # USD per 1M tokens
+  prices: { input: 0.10, cached_input: 0.01, cache_write: 0.125, output: 0.50 }  # USD/1M
 verifier: { type: none }             # none | nli | llm-judge
 cache: { type: memory }              # memory | redis (URL from env)
 
@@ -1802,7 +1804,15 @@ later extension.
 
 \begin{itemize}[leftmargin=*]
   \item Number chunks \code{[1]}..\code{[n]} and include source title and section for each.
-  \item Respect a token budget: drop the lowest-ranked chunks first.
+  \item Respect a token budget (\code{context\_max\_tokens}, default 3000, counted with the
+        chunker's tokenizer, so it approximates the model's count): drop the lowest-ranked chunks
+        first. The best chunk is always kept, with a warning if it alone exceeds the budget.
+  \item The builder returns the chunks it actually used together with the messages, so a
+        citation \code{[n]} still points to the right chunk after some were dropped.
+  \item Documents are untrusted: a \code{<sources>} tag inside a document is rewritten, so a
+        document cannot close the source block early and inject instructions.
+  \item The citation parser accepts \code{[1][3]} and \code{[1, 3]}, ignores brackets inside code,
+        flags numbers that were not provided, and detects \code{NOT\_FOUND}.
   \item Optionally expand each chunk with its neighbors (``small-to-big''): retrieve on
         small chunks for precision, show slightly larger windows for context.
   \item Order matters: models tend to use information at the start and end of the context
