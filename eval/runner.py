@@ -1,0 +1,285 @@
+"""Run a benchmark with a configuration and record what happened (design 13.5).
+
+A run resolves and hashes the config, notes the git commit and index version, builds or reuses the
+index, retrieves for every question of the split, writes the per-question outputs to
+``<results>/<run_id>/outputs.jsonl`` and appends one summary row to ``<results>/runs.jsonl``. The
+row is written last, so a run that fails leaves none. Retrieval is scored on documents (the best
+chunk of each); comparison reports come in step 2.4.
+
+Indexes: a keyword run chunks the corpus into the in-memory BM25 index, with no embedding. A dense
+run keeps its index in the configured vector store under a name that includes a hash of the
+chunker, the embedder and every document, so a change in any of them builds another index, and
+marks it complete only when ingestion finished.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from eval.benchmarks.base import BenchmarkAdapter
+from eval.metrics import (
+    document_relevance,
+    ndcg_at_k,
+    ranked_documents,
+    recall_at_k,
+    reciprocal_rank,
+)
+from eval.schema import EvalItem, RunRecord
+from eval.stats import bootstrap_ci
+from ragkit import registry
+from ragkit.config import AppConfig
+from ragkit.embed.factory import build_embedder
+from ragkit.ids import stable_id
+from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
+from ragkit.ingest.pipeline import IngestPipeline, IngestReport
+from ragkit.models import ScoredChunk
+from ragkit.ports import Chunker
+from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
+
+DEPTH = 100  # documents ranked per question (Recall@100)
+INDEX_BATCH = 512  # documents per save while building: saving rewrites the whole index file
+
+METRICS: dict[str, Callable[[list[str], dict[str, int]], float]] = {
+    "ndcg@10": lambda ranked, relevance: ndcg_at_k(ranked, relevance, 10),
+    "mrr@10": lambda ranked, relevance: reciprocal_rank(ranked, relevance, 10),
+    "recall@10": lambda ranked, relevance: recall_at_k(ranked, relevance, 10),
+    "recall@100": lambda ranked, relevance: recall_at_k(ranked, relevance, 100),
+}
+
+Search = Callable[[str], Awaitable[list[ScoredChunk]]]  # question -> best chunk of each document
+Progress = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class RunResult:
+    record: RunRecord
+    outputs_path: Path
+    index_name: str | None  # None for a keyword run, which keeps nothing
+    index_built: bool
+
+
+def git_revision(directory: Path | None = None) -> str:
+    """The checked-out commit, with ``-dirty`` if code or configuration differs from it (results
+    and documentation do not count); ``unknown`` outside a git repository."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args], cwd=directory, check=True, capture_output=True, text=True
+        )
+        return done.stdout.strip()
+
+    try:
+        head = git("rev-parse", "HEAD")
+        changes = git(
+            "status", "--porcelain", "--", ":/", ":(top,exclude)eval/results", ":(top,exclude)docs"
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return f"{head}-dirty" if changes else head
+
+
+async def top_documents(
+    search: Callable[[int], Awaitable[list[ScoredChunk]]], depth: int = DEPTH
+) -> list[ScoredChunk]:
+    """The best chunk of each of the ``depth`` best documents: ``search(k)`` is asked for more
+    chunks until they cover that many documents or there are no more."""
+    k = 2 * depth
+    while True:
+        results = await search(k)
+        best: dict[str, ScoredChunk] = {}
+        for result in results:
+            best.setdefault(result.chunk.doc_id, result)
+        if len(best) >= depth or len(results) < k:
+            return list(best.values())[:depth]
+        k *= 2
+
+
+def _collection(adapter: BenchmarkAdapter) -> str:
+    return f"bench-{adapter.name}"
+
+
+def _chunker(config: AppConfig, adapter: BenchmarkAdapter) -> Chunker:
+    chunker: Chunker = registry.create("chunker", config.chunker_spec(_collection(adapter)))
+    return chunker
+
+
+async def _keyword_search(
+    adapter: BenchmarkAdapter, config: AppConfig, progress: Progress
+) -> Search:
+    chunker, keyword = _chunker(config, adapter), build_keyword_index(config)
+    index = config.index_name(_collection(adapter))
+    documents = 0
+    for document in adapter.documents():
+        await keyword.upsert(index, chunker.split(document))
+        documents += 1
+    progress(f"BM25 index in memory: {documents} documents")
+
+    async def search(question: str) -> list[ScoredChunk]:
+        return await top_documents(lambda k: keyword.search(index, question, k))
+
+    return search
+
+
+async def _dense_search(
+    adapter: BenchmarkAdapter, config: AppConfig, progress: Progress
+) -> tuple[Search, str, str, bool]:
+    """Build or reuse the index; returns the search, the index name, the model and whether the
+    index was built now."""
+    collection = _collection(adapter)
+    embedder = build_embedder(config, collection)
+    fingerprint = embedder.fingerprint
+    key = stable_id(
+        json.dumps(config.chunker_spec(collection), sort_keys=True),
+        repr(fingerprint),
+        *(f"{d.doc_id}\n{d.content_hash}" for d in adapter.documents()),
+    )
+    index = config.index_name(f"{collection}-{key[:8]}")
+    persistent = config.vector_store.type != "memory"
+    marker = Path(config.vector_store.path) / f"{quote(index, safe='')}.complete.json"
+    store = None
+    if persistent and marker.is_file():
+        reader = build_vector_store(config)
+        expected = json.loads(marker.read_text(encoding="utf-8"))["chunks"]
+        if len(await reader.list_chunks(index)) == expected:
+            store = reader
+            progress(f"reusing index {index} ({expected} chunks)")
+    built = store is None
+    if store is None:
+
+        def report_progress(report: IngestReport) -> None:
+            progress(f"indexing: {report.documents} documents, {report.chunks} chunks")
+
+        with ingest_lock(config):
+            marker.unlink(missing_ok=True)
+            store = build_vector_store(config, recover=True)
+            pipeline = IngestPipeline(
+                _chunker(config, adapter), embedder, store, batch_size=INDEX_BATCH
+            )
+            report = await pipeline.ingest(index, adapter.documents(), progress=report_progress)
+            if persistent:
+                summary = {"documents": report.documents, "chunks": report.chunks}
+                marker.write_text(json.dumps(summary) + "\n", encoding="utf-8")
+    ready = store
+    await ready.check_embedder(index, fingerprint)
+
+    async def search(question: str) -> list[ScoredChunk]:
+        vector = await embedder.embed_query(question)
+        return await top_documents(lambda k: ready.search(index, vector, k))
+
+    return search, index, embedder.model_id, built
+
+
+async def _answer(item: EvalItem, search: Search, limit: asyncio.Semaphore) -> dict[str, Any]:
+    """One question: retrieve, score, and describe the outcome (a line of ``outputs.jsonl``)."""
+    async with limit:
+        started = time.perf_counter()
+        results = await search(item.question)
+        elapsed = 1000 * (time.perf_counter() - started)
+    ranked = ranked_documents(results)
+    relevance = document_relevance(item.evidence)
+    # Questions with nothing relevant (unanswerable ones) have no retrieval score.
+    metrics = (
+        {name: metric(ranked, relevance) for name, metric in METRICS.items()} if relevance else {}
+    )
+    return {
+        "id": item.id,
+        "split": item.split,
+        "question": item.question,
+        "retrieved": [
+            {"doc_id": r.chunk.doc_id, "chunk_id": r.chunk.chunk_id, "score": r.score}
+            for r in results
+        ],
+        "metrics": metrics,
+        "answer": None,
+        "citations": [],
+        "timings_ms": {"retrieval": elapsed},
+        "input_tokens": 0,
+        "output_tokens": 0,
+    }
+
+
+async def run_benchmark(
+    adapter: BenchmarkAdapter,
+    config: AppConfig,
+    *,
+    split: str,
+    config_name: str,
+    results_dir: Path = Path("eval/results"),
+    git_commit: str | None = None,
+    concurrency: int = 4,
+    progress: Progress | None = None,
+) -> RunResult:
+    """Run the questions of ``split`` and record the results."""
+    say: Progress = progress or (lambda message: None)
+    sources = config.retrieval.sources
+    if split not in ("dev", "test", "all"):
+        raise ValueError(f"unknown split {split!r}; use dev, test or all")
+    if len(sources) != 1:
+        raise ValueError(
+            "hybrid retrieval comes in step 2.4; set retrieval.sources to [keyword] or [dense]"
+        )
+    if split == "all" and sources != ("keyword",):
+        raise ValueError(
+            "split 'all' is only for the BM25 sanity check against published numbers; use dev "
+            "for comparisons and decisions"
+        )
+    commit = git_commit or git_revision()  # before the run, not after hours of indexing
+    items = list(adapter.items(split))
+    if not items:
+        raise ValueError(f"{adapter.name} has no questions in split {split!r}")
+
+    index_name: str | None = None
+    built = False
+    if sources == ("keyword",):
+        search = await _keyword_search(adapter, config, say)
+        keyword = config.keyword_index
+        models = {"keyword": f"{keyword.type} k1={keyword.k1} b={keyword.b}"}
+    else:
+        search, index_name, model, built = await _dense_search(adapter, config, say)
+        models = {"embedder": model}
+
+    say(f"searching {len(items)} questions")
+    limit = asyncio.Semaphore(concurrency)
+    outputs = await asyncio.gather(*(_answer(item, search, limit) for item in items))
+
+    scored = [output["metrics"] for output in outputs if output["metrics"]]
+    now = datetime.now(UTC)
+    config_hash = config.config_hash()
+    run_id = f"{now:%Y%m%dT%H%M%S%f}-{adapter.name}-{config_name}-{split}"
+    record = RunRecord.model_validate(
+        {
+            "run_id": run_id,
+            "timestamp": now.isoformat(),
+            "benchmark": adapter.name,
+            "split": split,
+            "config_name": config_name,
+            "config_hash": config_hash,
+            "git_commit": commit,
+            "index_version": config.index_version,
+            "model_ids": models,
+            "n_questions": len(items),
+            "metrics": {
+                name: bootstrap_ci([m[name] for m in scored]) for name in METRICS if scored
+            },
+            "input_tokens": sum(o["input_tokens"] for o in outputs),
+            "output_tokens": sum(o["output_tokens"] for o in outputs),
+            "cost_usd": 0.0,  # retrieval only: no paid calls
+        }
+    )
+    directory = results_dir / run_id
+    directory.mkdir(parents=True)
+    outputs_path = directory / "outputs.jsonl"
+    with open(outputs_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.writelines(json.dumps(o, ensure_ascii=False) + "\n" for o in outputs)
+    with open(results_dir / "runs.jsonl", "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(record.model_dump_json() + "\n")
+    return RunResult(record, outputs_path, index_name, built)

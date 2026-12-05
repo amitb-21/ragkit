@@ -1,0 +1,4 @@
+# B0 (design 15.3): BM25 only, fixed-window chunks. Only what differs from the base is listed.
+extends: ../base.yaml
+chunker: { type: fixed }
+retrieval: { sources: [keyword] }

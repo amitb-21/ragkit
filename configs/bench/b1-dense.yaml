@@ -1,0 +1,4 @@
+# B1 (design 15.3): dense retrieval only. Chunks as in B0; structure-aware chunking enters at B4.
+extends: ../base.yaml
+chunker: { type: fixed }
+retrieval: { sources: [dense] }

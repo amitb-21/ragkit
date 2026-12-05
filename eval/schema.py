@@ -65,6 +65,7 @@ class RunRecord(_Model):
     timestamp: str  # ISO 8601
     benchmark: str
     split: Split
+    config_name: str  # the experiment's config file, to tell rows apart at a glance
     config_hash: str
     git_commit: str
     index_version: str

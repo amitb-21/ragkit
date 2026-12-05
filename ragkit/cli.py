@@ -263,5 +263,49 @@ def bench_prepare(
     typer.echo(f"split file: {report.split_path.as_posix()} ({action})")
 
 
+@bench.command("run")
+def bench_run(
+    name: Annotated[str, typer.Argument(help="Benchmark, for example beir-scifact.")],
+    config: Annotated[Path, typer.Option("--config", help="Experiment configuration (YAML).")],
+    split: Annotated[
+        str | None,
+        typer.Option("--split", help="dev (default), test, or all (BM25 sanity check only)."),
+    ] = None,
+    data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
+    results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
+) -> None:
+    """Run a benchmark, write per-question outputs and append a results row."""
+    from eval import runner
+    from eval.benchmarks import beir
+
+    try:
+        loaded = load_config(config)
+        adapter = beir.adapter_for(name, data_dir, Path(loaded.eval.splits_dir))
+        result = asyncio.run(
+            runner.run_benchmark(
+                adapter,
+                loaded,
+                split=split or loaded.eval.split,
+                config_name=config.stem,
+                results_dir=results_dir,
+                progress=lambda message: typer.echo(message, err=True),
+            )
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    record = result.record
+    typer.echo(f"run: {record.run_id}")
+    typer.echo(
+        f"{record.benchmark}  split: {record.split}  questions: {record.n_questions}  "
+        f"config: {record.config_name} ({record.config_hash[:8]})  commit: {record.git_commit[:12]}"
+    )
+    for metric, summary in record.metrics.items():
+        typer.echo(
+            f"{metric:<11} {summary.mean:.4f}  95% CI [{summary.low:.4f}, {summary.high:.4f}]"
+        )
+    typer.echo(f"outputs: {result.outputs_path.as_posix()}")
+
+
 if __name__ == "__main__":
     app()

@@ -509,3 +509,27 @@ document differ, the implementation plan wins.
 - **Decision:** it downloads, converts and freezes the split. The index depends on the config, so
   the runner (step 2.3) builds or reuses it (design 13.5, step 2). Design 15.2's comment says
   prepare builds the index.
+
+## 2026-12-05 (Step 2.3)
+
+### D65. FiQA judgments on empty documents
+- **Decision:** kept, because published numbers include them. 1 of FiQA's 1,706 positive judgments
+  points at one of the 38 empty documents; it affects one dev query (5206), which has five other
+  relevant documents, so its recall can be at most 5/6.
+
+### D66. `extends` and `retrieval.sources`
+- **Decision:** a YAML file may name a parent in `extends` (relative to itself) and state only what
+  differs; mappings merge, lists and other values are replaced, secrets are refused in every file.
+  `retrieval.sources` lists `dense`, `keyword` or both (default both). Neither key is in the design.
+
+### D67. Benchmark runner
+- **Decision:** B0 and B1 use the fixed chunker (structure-aware chunks enter the ladder at B4).
+  Documents are ranked by their best chunk, to depth 100. Metrics: nDCG@10 (linear), MRR@10,
+  Recall@10, Recall@100, each with a bootstrap interval. A keyword run builds BM25 in memory and
+  embeds nothing. A dense run's index is named `bench-<benchmark>-<hash of chunker, embedder and
+  documents>@<index_version>`, saved every 512 documents, and marked complete only at the end.
+- **Decision:** `--split all` is refused for anything but a keyword-only config.
+- **Decision:** a results row also records `config_name`. `git_commit` gets `-dirty` when code or
+  configuration differs from the commit; files under `docs/` and `eval/results/` do not count.
+- **Decision:** per-question outputs stay local (gitignored); `eval/results/runs.jsonl` is
+  committed.

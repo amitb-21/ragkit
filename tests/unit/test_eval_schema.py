@@ -56,6 +56,7 @@ def record() -> dict[str, Any]:
         "timestamp": "2026-12-05T10:00:00+00:00",
         "benchmark": "beir-scifact",
         "split": "dev",
+        "config_name": "b0-bm25",
         "config_hash": "abc",
         "git_commit": "def",
         "index_version": "v1",

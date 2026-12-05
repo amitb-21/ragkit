@@ -249,6 +249,18 @@ class BeirAdapter:
         return {}
 
 
+def _known(name: str) -> BeirDataset:
+    if name not in DATASETS:
+        raise ValueError(f"unknown benchmark {name!r}; available: {', '.join(sorted(DATASETS))}")
+    return DATASETS[name]
+
+
+def adapter_for(name: str, data_root: Path, splits_dir: Path) -> BeirAdapter:
+    """The adapter of a prepared BEIR dataset."""
+    _known(name)
+    return BeirAdapter(name, data_root / name, splits_dir)
+
+
 @dataclass(frozen=True)
 class PrepareReport:
     name: str
@@ -273,9 +285,7 @@ def prepare(
     fetch: Fetch | None = None,
 ) -> PrepareReport:
     """Download and convert a dataset, check it, and freeze (or verify) its dev/test split."""
-    if name not in DATASETS:
-        raise ValueError(f"unknown benchmark {name!r}; available: {', '.join(sorted(DATASETS))}")
-    dataset = DATASETS[name]
+    dataset = _known(name)
     directory = data_root / name
     downloaded = download(dataset, directory, fetch=fetch)
     adapter = BeirAdapter(name, directory, splits_dir)

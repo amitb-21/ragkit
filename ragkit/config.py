@@ -215,10 +215,19 @@ class RerankerConfig(_Section):
 
 
 class RetrievalConfig(_Section):
+    # which indexes are searched; both means hybrid, fused as set below
+    sources: tuple[Literal["dense", "keyword"], ...] = ("dense", "keyword")
     per_source_k: int = Field(default=50, gt=0)
     fusion: FusionConfig = FusionConfig()
     candidates: int = Field(default=40, gt=0)
     query_transform: str | None = None  # None | rewrite | multi-query | hyde
+
+    @field_validator("sources")
+    @classmethod
+    def _sources_are_named_once(cls, sources: tuple[str, ...]) -> tuple[str, ...]:
+        if not sources or len(set(sources)) != len(sources):
+            raise ValueError("sources must name dense, keyword or both, each once")
+        return sources
 
 
 class GenerationConfig(_Section):
@@ -423,35 +432,57 @@ def _format_validation_error(source: str, error: ValidationError) -> ConfigError
     return ConfigError("\n".join(lines))
 
 
+def _merge(base: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
+    """``change`` on top of ``base``: mappings are merged key by key, everything else replaced."""
+    merged = dict(base)
+    for key, value in change.items():
+        old = merged.get(key)
+        both = isinstance(old, dict) and isinstance(value, dict)
+        merged[key] = _merge(old, value) if both else value  # type: ignore[arg-type]
+    return merged
+
+
+def _read_file(file: Path, children: tuple[Path, ...] = ()) -> dict[str, Any]:
+    """The mapping in a YAML file, on top of the file it ``extends`` (a path relative to it)."""
+    if not file.is_file():
+        raise ConfigError(f"Configuration file not found: {file}")
+    if file.resolve() in children:
+        raise ConfigError(f"Configuration file {file} extends itself, directly or indirectly")
+    try:
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"Invalid YAML in {file}: {exc}") from exc
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"Configuration file {file} must contain a mapping at the top level")
+    for secret in sorted(_secret_paths(AppConfig)):
+        for found in _matches(data, secret):
+            dotted = ".".join(found)
+            variable = "RAG__" + "__".join(part.upper().replace("-", "_") for part in found)
+            raise ConfigError(
+                f"Secret '{dotted}' must come from the environment ({variable}), not from {file}"
+            )
+    if "extends" not in data:
+        return data
+    parent = data.pop("extends")
+    if not isinstance(parent, str):
+        raise ConfigError(f"extends in {file} must be the path of another configuration file")
+    return _merge(_read_file(file.parent / parent, (*children, file.resolve())), data)
+
+
 def load_config(path: str | Path | None = None) -> AppConfig:
     """Load configuration from ``path`` (YAML) with environment overrides applied.
 
-    With no path, only defaults and environment variables are used. All problems are reported in
-    one :class:`ConfigError`.
+    A file may name another in ``extends`` and state only what differs from it. With no path, only
+    defaults and environment variables are used. All problems are reported in one
+    :class:`ConfigError`.
     """
-    data: Any = {}
+    data: dict[str, Any] = {}
     source = "defaults"
     if path is not None:
-        file = Path(path)
-        source = str(file)
-        if not file.is_file():
-            raise ConfigError(f"Configuration file not found: {file}")
-        try:
-            data = yaml.safe_load(file.read_text(encoding="utf-8"))
-        except yaml.YAMLError as exc:
-            raise ConfigError(f"Invalid YAML in {file}: {exc}") from exc
-        if data is None:
-            data = {}
-        if not isinstance(data, dict):
-            raise ConfigError(f"Configuration file {file} must contain a mapping at the top level")
-        for secret in sorted(_secret_paths(AppConfig)):
-            for found in _matches(data, secret):
-                dotted = ".".join(found)
-                variable = "RAG__" + "__".join(part.upper().replace("-", "_") for part in found)
-                raise ConfigError(
-                    f"Secret '{dotted}' must come from the environment ({variable}), "
-                    f"not from {file}"
-                )
+        source = str(Path(path))
+        data = _read_file(Path(path))
     try:
         return AppConfig(**data)
     except ValidationError as exc:

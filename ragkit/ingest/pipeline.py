@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -139,8 +139,15 @@ class IngestPipeline:
         self._keyword = keyword
         self._batch_size = batch_size
 
-    async def ingest(self, index: str, docs: Iterable[Document]) -> IngestReport:
-        """Add or replace ``docs`` in ``index``, saving the vector store after each batch."""
+    async def ingest(
+        self,
+        index: str,
+        docs: Iterable[Document],
+        *,
+        progress: Callable[[IngestReport], None] | None = None,
+    ) -> IngestReport:
+        """Add or replace ``docs`` in ``index``, saving the vector store after each batch (after
+        which ``progress`` is told the totals so far)."""
         # First of all: with another embedder, deleting old chunks would only lose them.
         await self._store.check_embedder(index, self._embedder.fingerprint)
         report = IngestReport()
@@ -148,6 +155,8 @@ class IngestPipeline:
             report.chunks += await self._ingest_batch(index, batch)
             report.documents += len(batch)
             report.batches += 1
+            if progress is not None:
+                progress(report)
         return report
 
     async def _ingest_batch(self, index: str, batch: Sequence[Document]) -> int:
