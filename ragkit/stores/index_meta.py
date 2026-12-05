@@ -1,9 +1,9 @@
 """Index metadata: which embedder built each index, and the check that refuses a different one.
 
 Vectors from different embedders are not comparable, so adding to or querying an index with another
-embedder would return poor results with no error at all. The vector-store and pipeline code (steps
-1.4 and 1.6) calls :meth:`IndexMetaStore.bind` before adding and :meth:`IndexMetaStore.check`
-before querying.
+embedder would return poor results with no error at all. The vector stores call
+:meth:`IndexMetaStore.bind` when adding and expose :meth:`IndexMetaStore.check` as
+``check_embedder``, which ingestion and dense search call before doing anything else.
 """
 
 from __future__ import annotations

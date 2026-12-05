@@ -87,6 +87,13 @@ class VectorStore(Protocol):
 
     async def save(self) -> None: ...  # persist pending changes (a no-op for databases)
 
+    # Every chunk of the index, oldest first (used to rebuild an in-memory keyword index).
+    async def list_chunks(self, index: str) -> list[Chunk]: ...
+
+    # Before querying: raises EmbedderMismatchError if the index was built with a different
+    # embedder. An index that was never built passes.
+    async def check_embedder(self, index: str, embedder: EmbedderFingerprint) -> None: ...
+
 
 @runtime_checkable
 class KeywordIndex(Protocol):

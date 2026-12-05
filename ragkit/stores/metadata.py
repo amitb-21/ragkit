@@ -12,11 +12,27 @@ import sqlite3
 import threading
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from ragkit.models import Chunk, Filter
 from ragkit.stores.filters import is_unrestricted, matches
 
 _CHUNK = 500  # ids per statement (SQLite limits the number of variables)
+_COLUMNS = "id, chunk_id, doc_id, text, embed_text, start_off, end_off, heading_path, metadata"
+
+
+def _chunk(row: tuple[Any, ...]) -> Chunk:
+    """A Chunk from a row selected with ``_COLUMNS``."""
+    return Chunk(
+        chunk_id=row[1],
+        doc_id=row[2],
+        text=row[3],
+        embed_text=row[4],
+        start=row[5],
+        end=row[6],
+        heading_path=tuple(json.loads(row[7])),
+        metadata=json.loads(row[8]),
+    )
 
 
 class MetadataStore:
@@ -81,22 +97,20 @@ class MetadataStore:
                 part = list(ids[start : start + _CHUNK])
                 marks = ",".join("?" * len(part))
                 rows = self._db.execute(
-                    "SELECT id, chunk_id, doc_id, text, embed_text, start_off, end_off, "
-                    f"heading_path, metadata FROM chunks WHERE index_name = ? AND id IN ({marks})",
+                    f"SELECT {_COLUMNS} FROM chunks WHERE index_name = ? AND id IN ({marks})",
                     [index, *part],
                 ).fetchall()
                 for row in rows:
-                    found[int(row[0])] = Chunk(
-                        chunk_id=row[1],
-                        doc_id=row[2],
-                        text=row[3],
-                        embed_text=row[4],
-                        start=row[5],
-                        end=row[6],
-                        heading_path=tuple(json.loads(row[7])),
-                        metadata=json.loads(row[8]),
-                    )
+                    found[int(row[0])] = _chunk(row)
         return found
+
+    def list_chunks(self, index: str) -> list[Chunk]:
+        """Every chunk of an index in ID order, which is the order they were (last) stored."""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {_COLUMNS} FROM chunks WHERE index_name = ? ORDER BY id", (index,)
+            ).fetchall()
+        return [_chunk(row) for row in rows]
 
     def delete_doc(self, index: str, doc_id: str) -> list[int]:
         """Remove every chunk of a document; returns the removed IDs."""

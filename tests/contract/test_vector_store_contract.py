@@ -466,3 +466,44 @@ async def test_changes_after_the_last_save_never_leave_the_store_inconsistent(
 def test_every_store_satisfies_the_port(tmp_path: Path) -> None:
     for name, factory in FACTORIES.items():
         assert isinstance(factory(tmp_path / name), VectorStore), name
+
+
+# --- listing and the query-side embedder check ------------------------------------------------
+
+
+async def test_list_chunks_returns_every_chunk_in_insertion_order(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks, vectors = await filled(store, n=12)
+    assert await store.list_chunks(INDEX) == chunks
+    assert await store.list_chunks("never-built@v1") == []
+    await store.upsert(INDEX, [chunks[3]], vectors[3:4], embedder=FP)  # replaced: now the newest
+    await store.save()
+    expected = [*chunks[:3], *chunks[4:], chunks[3]]
+    assert await store.list_chunks(INDEX) == expected
+    assert await open_store().list_chunks(INDEX) == expected
+
+
+async def test_list_chunks_leaves_out_deleted_documents(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    chunks, _ = await filled(store, n=12)
+    await store.delete_doc(INDEX, chunks[0].doc_id)
+    remaining = [c for c in chunks if c.doc_id != chunks[0].doc_id]
+    assert await store.list_chunks(INDEX) == remaining
+
+
+async def test_check_embedder_refuses_only_a_different_one(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    other = EmbedderFingerprint("other-model", DIM)
+    await store.check_embedder(INDEX, other)  # nothing built yet: nothing to compare with
+    await filled(store, n=3)
+    await store.save()
+    for opened in (store, open_store()):
+        await opened.check_embedder(INDEX, FP)
+        with pytest.raises(EmbedderMismatchError, match="re-index"):
+            await opened.check_embedder(INDEX, other)

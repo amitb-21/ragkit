@@ -392,3 +392,37 @@ document differ, the implementation plan wins.
 ### D46. Plan changes
 - **Decision:** step 1.6's ingestion calls `store.save()` after each batch. The factory now also
   builds the keyword index and rejects explicit settings the adapter does not take (D43).
+
+## 2026-12-05 (Step 1.6)
+
+### D47. Two additions to the VectorStore port
+- **Decision:** `list_chunks(index)` returns every chunk, oldest first, and
+  `check_embedder(index, fingerprint)` raises `EmbedderMismatchError` if the index was built with
+  another embedder (an index never built passes). Both stores implement them; the contract suite
+  covers them.
+- **Reason:** core code depends only on the ports. The keyword index is rebuilt from the chunks the
+  store holds, and the embedder record lives inside the store.
+
+### D48. Keyword index at start-up
+- **Decision:** `search --mode bm25` fills an empty `Bm25Index` from `store.list_chunks` for the
+  queried index only. A rebuilt index returns the same chunks and scores as the one filled during
+  ingestion. Dense search does not build it.
+
+### D49. Ingestion (not yet incremental)
+- **Decision:** batches of 64 documents. The embedder is checked before anything else; each batch
+  is chunked and embedded before any delete; then the documents' old chunks are deleted, the new
+  ones added to both indexes, and `save()` called. Re-ingesting replaces, so it is idempotent, but
+  documents removed from the source stay until step 5.1. A repeated document ID within a batch is
+  refused.
+
+### D50. Files and the command line
+- **Decision:** directories are walked in sorted order without hidden files or folders, using the
+  configured loaders; other files are listed as skipped. A named file no loader accepts, or a
+  missing path, is an error. A file that fails to load is reported, the others continue, and the
+  exit code is 1. The document ID is the path as given, so ingest a source the same way each time.
+  `search` defaults to dense mode and 5 results. `configs/base.yaml` needed no change.
+
+### D51. Core algorithms are written by the owner from step 2.1
+- **Decision:** for metrics (recall@k, nDCG, MRR), RRF, MMR, abstention and the citation check,
+  the assistant writes only tests and signatures (bodies raise `NotImplementedError`), commits and
+  stops; the owner implements; the assistant reviews. Plumbing is still built by the assistant.

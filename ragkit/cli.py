@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import sys
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ragkit import registry
-from ragkit.config import load_config
+from ragkit.config import AppConfig, load_config
+from ragkit.embed.factory import build_embedder
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.loaders import load_path
-from ragkit.models import Chunk, Document
-from ragkit.ports import Chunker
+from ragkit.ingest.pipeline import IngestPipeline, discover_files, read_documents
+from ragkit.models import Chunk, Document, ScoredChunk
+from ragkit.ports import Chunker, Loader
+from ragkit.retrieve.search import dense_search, rebuild_keyword_index
+from ragkit.stores.factory import build_keyword_index, build_vector_store
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="ragkit command line.")
 
@@ -115,6 +121,104 @@ def debug_chunk(
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
+
+
+ConfigOption = Annotated[
+    Path | None,
+    typer.Option("--config", help="YAML configuration (default: built-in settings and env)."),
+]
+CollectionOption = Annotated[
+    str | None, typer.Option("--collection", help="Collection (default: the config's).")
+]
+
+
+class SearchMode(StrEnum):
+    dense = "dense"
+    bm25 = "bm25"
+
+
+async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
+    """Ingest ``paths``; returns the process exit code."""
+    loaders: list[Loader] = [
+        registry.create("loader", {"type": loader.type}) for loader in config.loaders
+    ]
+    found = discover_files(paths, loaders)
+    if config.vector_store.type == "memory":
+        typer.echo(
+            "warning: the memory vector store keeps nothing after this command ends", err=True
+        )
+    pipeline = IngestPipeline(
+        registry.create("chunker", config.chunker_spec(collection)),
+        build_embedder(config, collection),
+        build_vector_store(config),
+        build_keyword_index(config),
+    )
+    failures: list[tuple[Path, str]] = []
+    index = config.index_name(collection)
+    report = await pipeline.ingest(index, read_documents(found.files, failures))
+    for path in found.skipped:
+        typer.echo(f"skipped (no loader): {path.as_posix()}")
+    for path, reason in failures:
+        typer.echo(f"failed: {path.as_posix()}: {reason}", err=True)
+    typer.echo(f"ingested {report.documents} documents, {report.chunks} chunks into {index}")
+    return 1 if failures else 0
+
+
+@app.command()
+def ingest(
+    paths: Annotated[list[Path], typer.Argument(help="Files or directories to ingest.")],
+    collection: CollectionOption = None,
+    config: ConfigOption = None,
+) -> None:
+    """Load, chunk, embed and index documents."""
+    try:
+        loaded = load_config(config)
+        code = asyncio.run(_ingest(loaded, collection or loaded.collection, paths))
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    raise typer.Exit(code=code)
+
+
+async def _search(
+    config: AppConfig, collection: str, question: str, mode: SearchMode, k: int
+) -> list[ScoredChunk]:
+    index = config.index_name(collection)
+    store = build_vector_store(config)
+    if mode is SearchMode.bm25:
+        keyword = build_keyword_index(config)
+        await rebuild_keyword_index(store, keyword, index)
+        return await keyword.search(index, question, k)
+    return await dense_search(store, build_embedder(config, collection), index, question, k)
+
+
+def _print_result(rank: int, result: ScoredChunk) -> None:
+    chunk = result.chunk
+    path = " > ".join(chunk.heading_path) or "(no heading)"
+    typer.echo(f"{rank}. score={result.score:.4f}  {path}  [{chunk.doc_id}]")
+    typer.echo(f"   {_snippet(chunk.text, 100)}")
+
+
+@app.command()
+def search(
+    question: Annotated[str, typer.Argument(help="What to search for.")],
+    collection: CollectionOption = None,
+    mode: Annotated[SearchMode, typer.Option("--mode")] = SearchMode.dense,
+    k: Annotated[int, typer.Option("--k", min=1, help="Number of chunks to show.")] = 5,
+    config: ConfigOption = None,
+) -> None:
+    """Print the best chunks for a question, with heading path and score."""
+    try:
+        loaded = load_config(config)
+        name = collection or loaded.collection
+        results = asyncio.run(_search(loaded, name, question, mode, k))
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if not results:
+        typer.echo(f"no results in {loaded.index_name(name)} (has it been ingested?)")
+    for rank, result in enumerate(results, start=1):
+        _print_result(rank, result)
 
 
 if __name__ == "__main__":

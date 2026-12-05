@@ -80,6 +80,14 @@ class FaissVectorStore:
 
     # --- the port -------------------------------------------------------------------------
 
+    async def list_chunks(self, index: str) -> list[Chunk]:
+        with self._lock:
+            return self._chunks.list_chunks(index)
+
+    async def check_embedder(self, index: str, embedder: EmbedderFingerprint) -> None:
+        with self._lock:
+            self._meta.check(index, embedder)
+
     async def upsert(
         self,
         index: str,
