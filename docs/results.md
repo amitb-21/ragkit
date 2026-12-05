@@ -18,6 +18,23 @@ section 17. SciFact matches. NFCorpus is about 2-3 points low, which is within w
 analyzer explains: this BM25 uses plain words, with no stemming or stop words. BM25 parameters are
 k1 = 0.9, b = 0.4; titles are indexed.
 
+### Dense sanity check (split `all`, commit `5f28c1a`)
+
+bge-small-en-v1.5 on all 300 SciFact questions, against the MTEB results on its model card
+([BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5), README `model-index`,
+"MTEB SciFact", test split, read at repository commit `5c38ec7`):
+
+| Metric | Here | Published |
+|---|---|---|
+| nDCG@10 | 0.711 [0.667, 0.753] | 0.713 |
+| MRR@10 | 0.681 | 0.682 |
+| Recall@10 | 0.833 | 0.836 |
+| Recall@100 | 0.942 | 0.942 |
+
+The gap is 0.2 points of nDCG@10, so the query prefix and normalisation are right. Here documents
+are cut into 400-token chunks and scored by their best one; the published run embeds each document
+once.
+
 ### B0 (BM25) and B1 (dense, bge-small-en-v1.5) on `dev`
 
 | Dataset | Questions | Config | nDCG@10 [95% CI] | MRR@10 | Recall@10 | Recall@100 |
