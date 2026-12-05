@@ -310,5 +310,31 @@ def bench_run(
     typer.echo(f"outputs: {result.outputs_path.as_posix()}")
 
 
+@bench.command("report")
+def bench_report(
+    name: Annotated[str, typer.Argument(help="Benchmark, for example beir-scifact.")],
+    split: Annotated[str, typer.Option("--split", help="dev (default), test or all.")] = "dev",
+    config_name: Annotated[
+        list[str] | None,
+        typer.Option("--config-name", help="Runs to show, in order (default: the ladder steps)."),
+    ] = None,
+    baseline: Annotated[
+        str | None, typer.Option("--baseline", help="Compare against this one (default: first).")
+    ] = None,
+    results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
+) -> None:
+    """Compare the latest runs of a benchmark, with intervals and paired differences."""
+    from eval import report
+
+    try:
+        built = report.build_report(
+            results_dir, name, split=split, configs=config_name, baseline=baseline
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(report.render(built))
+
+
 if __name__ == "__main__":
     app()

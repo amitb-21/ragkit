@@ -184,7 +184,7 @@ def _mutate(value: Any, path: tuple[str, ...]) -> Any:
     if path == ("keyword_index", "analyzer"):
         return "english" if value != "english" else "plain"  # only these two exist
     if path == ("retrieval", "sources"):
-        return ["keyword"]  # only "dense" and "keyword" exist
+        return ["bm25"]  # only "bm25" and "dense" exist
     if path == ("eval", "split"):
         return "test" if value != "test" else "dev"
     if path == ("chunker", "overlap"):

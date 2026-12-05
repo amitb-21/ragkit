@@ -555,3 +555,25 @@ document differ, the implementation plan wins.
 - **Decision:** by the rule in D69, `keyword_index.analyzer` defaults to `english`, so
   `b0-bm25.yaml` now uses it. `b0-bm25-plain.yaml` keeps the earlier behaviour.
 
+
+## 2026-12-05 (Step 2.4)
+
+### D71. The retrieval source is called `bm25`
+- **Decision:** `retrieval.sources` accepts `bm25` and `dense`, as design 7 writes it (the user
+  chose this). It replaces the name `keyword` of D66. Config hashes change.
+
+### D72. Hybrid retrieval and its benchmark depth
+- **Decision:** `HybridRetriever` follows design 11.1; its dense side refuses an index built with
+  another embedder, and a query carrying user groups is refused until access control exists
+  (step 7.1), because `with_acl` is not defined yet.
+- **Decision:** `b2-hybrid.yaml` sets `per_source_k: 200` (serving default: 50), the number of
+  chunks B0 and B1 first ask for, so all three rank about 100 documents. Fixed before any B2 run;
+  not tuned.
+- **Decision:** a document is ranked by its best fused chunk. The runner refuses a
+  `query_transform` or a fusion other than `rrf` instead of ignoring it.
+
+### D73. Comparison report
+- **Decision:** `bench report` shows the latest run per ladder step (config names like
+  `b2-hybrid`; `--config-name` picks others) on `dev`, against the first as baseline. Paired
+  nDCG@10 and Recall@100 differences and the questions that gained or lost every relevant document
+  in the top 10 need the local per-question outputs. Runs from different commits are flagged.

@@ -29,7 +29,7 @@ def adapter(fixtures_dir: Path, tmp_path: Path) -> BeirAdapter:
     return made
 
 
-def config(tmp_path: Path, source: str = "keyword", **changes: Any) -> AppConfig:
+def config(tmp_path: Path, source: str = "bm25", **changes: Any) -> AppConfig:
     values: dict[str, Any] = {
         "chunker": {
             "type": "fixed",
@@ -202,7 +202,7 @@ async def test_building_an_index_respects_the_writer_lock(
     assert not (tmp_path / "results" / "runs.jsonl").exists()
 
 
-@pytest.mark.parametrize("source", ["keyword", "dense"])
+@pytest.mark.parametrize("source", ["bm25", "dense"])
 async def test_all_runs_a_single_retriever_and_says_it_is_only_a_sanity_check(
     adapter: BeirAdapter, tmp_path: Path, source: str
 ) -> None:
@@ -219,7 +219,7 @@ async def test_all_runs_a_single_retriever_and_says_it_is_only_a_sanity_check(
 async def test_all_is_refused_for_a_pipeline_that_has_no_published_number(
     adapter: BeirAdapter, tmp_path: Path
 ) -> None:
-    hybrid = config(tmp_path, retrieval={"sources": ["dense", "keyword"]})
+    hybrid = config(tmp_path, retrieval={"sources": ["bm25", "dense"]})
     with pytest.raises(ValueError, match=r"'all'.*sanity check.*single retriever"):
         await run(adapter, hybrid, tmp_path, split="all")
     assert not (tmp_path / "results").exists()
@@ -228,9 +228,12 @@ async def test_all_is_refused_for_a_pipeline_that_has_no_published_number(
 async def test_unsupported_requests_are_refused_before_anything_is_written(
     adapter: BeirAdapter, tmp_path: Path
 ) -> None:
-    hybrid = config(tmp_path, retrieval={"sources": ["dense", "keyword"]})
-    with pytest.raises(ValueError, match=r"hybrid.*2\.4"):
-        await run(adapter, hybrid, tmp_path)
+    rewriting = config(tmp_path, retrieval={"query_transform": "hyde", "sources": ["bm25"]})
+    with pytest.raises(ValueError, match="query_transform"):
+        await run(adapter, rewriting, tmp_path)
+    weighted = config(tmp_path, retrieval={"fusion": {"type": "weighted"}})
+    with pytest.raises(ValueError, match=r"fusion.*rrf"):
+        await run(adapter, weighted, tmp_path)
     with pytest.raises(ValueError, match="split"):
         await run(adapter, config(tmp_path), tmp_path, split="train")
     assert not (tmp_path / "results").exists()
@@ -301,7 +304,7 @@ def test_cli_bench_run_prints_the_metrics(
     cfg = tmp_path / "mini.yaml"
     cfg.write_text(
         "chunker: { type: fixed, tokenizer: words }\n"
-        "retrieval: { sources: [keyword] }\n"
+        "retrieval: { sources: [bm25] }\n"
         f"eval: {{ splits_dir: '{splits.as_posix()}' }}\n",
         encoding="utf-8",
     )
@@ -316,3 +319,38 @@ def test_cli_bench_run_prints_the_metrics(
     result = CliRunner().invoke(app, [*args[:2], "beir-nope", *args[3:]])
     assert result.exit_code == 1
     assert "unknown benchmark" in result.output
+
+
+# --- hybrid ---------------------------------------------------------------------------------
+
+
+def hybrid_config(tmp_path: Path, per_source_k: int = 200) -> AppConfig:
+    retrieval = {"sources": ["bm25", "dense"], "per_source_k": per_source_k}
+    return config(tmp_path, retrieval=retrieval)
+
+
+async def test_a_hybrid_run_reuses_the_dense_index_and_fuses_both_rankings(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    dense = await run(adapter, config(tmp_path, "dense"), tmp_path)
+    result = await run(adapter, hybrid_config(tmp_path), tmp_path)
+    assert (result.index_name, result.index_built) == (dense.index_name, False)
+    assert result.record.model_ids == {
+        "embedder": "fake-hash-ngram-64",
+        "keyword": "bm25 k1=0.9 b=0.4 analyzer=english",
+    }
+    keyword = await run(adapter, config(tmp_path, "bm25"), tmp_path)
+    for fused, a, b in zip(*(lines(r.outputs_path) for r in (result, dense, keyword)), strict=True):
+        docs = [hit["doc_id"] for hit in fused["retrieved"]]
+        assert len(docs) == len(set(docs))
+        assert set(docs) == {h["doc_id"] for o in (a, b) for h in o["retrieved"]}
+        # the best fused score is at most that of a chunk ranked first by both
+        assert fused["retrieved"][0]["score"] <= 2 / 61 + 1e-12
+
+
+async def test_a_hybrid_run_takes_per_source_k_from_the_config(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    result = await run(adapter, hybrid_config(tmp_path, per_source_k=1), tmp_path)
+    assert result.index_built
+    assert all(1 <= len(o["retrieved"]) <= 2 for o in lines(result.outputs_path))

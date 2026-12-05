@@ -4,12 +4,13 @@ A run resolves and hashes the config, notes the git commit and index version, bu
 index, retrieves for every question of the split, writes the per-question outputs to
 ``<results>/<run_id>/outputs.jsonl`` and appends one summary row to ``<results>/runs.jsonl``. The
 row is written last, so a run that fails leaves none. Retrieval is scored on documents (the best
-chunk of each); comparison reports come in step 2.4.
+chunk of each); ``eval.report`` compares runs.
 
 Indexes: a keyword run chunks the corpus into the in-memory BM25 index, with no embedding. A dense
 run keeps its index in the configured vector store under a name that includes a hash of the
 chunker, the embedder and every document, so a change in any of them builds another index, and
-marks it complete only when ingestion finished.
+marks it complete only when ingestion finished. A hybrid run uses both: the dense index is the
+one a dense run would use, and BM25 is filled with the same chunks under the same name.
 """
 
 from __future__ import annotations
@@ -41,8 +42,9 @@ from ragkit.embed.factory import build_embedder
 from ragkit.ids import stable_id
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.pipeline import IngestPipeline, IngestReport
-from ragkit.models import ScoredChunk
-from ragkit.ports import Chunker
+from ragkit.models import Query, ScoredChunk
+from ragkit.ports import Chunker, Embedder, KeywordIndex, VectorStore
+from ragkit.retrieve.hybrid import HybridRetriever
 from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
 
 DEPTH = 100  # documents ranked per question (Recall@100)
@@ -95,12 +97,17 @@ async def top_documents(
     k = 2 * depth
     while True:
         results = await search(k)
-        best: dict[str, ScoredChunk] = {}
-        for result in results:
-            best.setdefault(result.chunk.doc_id, result)
+        best = _best_per_document(results)
         if len(best) >= depth or len(results) < k:
-            return list(best.values())[:depth]
+            return best[:depth]
         k *= 2
+
+
+def _best_per_document(results: list[ScoredChunk]) -> list[ScoredChunk]:
+    best: dict[str, ScoredChunk] = {}
+    for result in results:
+        best.setdefault(result.chunk.doc_id, result)
+    return list(best.values())
 
 
 def _collection(adapter: BenchmarkAdapter) -> str:
@@ -112,28 +119,24 @@ def _chunker(config: AppConfig, adapter: BenchmarkAdapter) -> Chunker:
     return chunker
 
 
-async def _keyword_search(
-    adapter: BenchmarkAdapter, config: AppConfig, progress: Progress
-) -> Search:
+async def _keyword_index(
+    adapter: BenchmarkAdapter, config: AppConfig, index: str, progress: Progress
+) -> KeywordIndex:
+    """The corpus, chunked, in a BM25 index in memory under the name ``index``."""
     chunker, keyword = _chunker(config, adapter), build_keyword_index(config)
-    index = config.index_name(_collection(adapter))
     documents = 0
     for document in adapter.documents():
         await keyword.upsert(index, chunker.split(document))
         documents += 1
     progress(f"BM25 index in memory: {documents} documents")
-
-    async def search(question: str) -> list[ScoredChunk]:
-        return await top_documents(lambda k: keyword.search(index, question, k))
-
-    return search
+    return keyword
 
 
-async def _dense_search(
+async def _dense_index(
     adapter: BenchmarkAdapter, config: AppConfig, progress: Progress
-) -> tuple[Search, str, str, bool]:
-    """Build or reuse the index; returns the search, the index name, the model and whether the
-    index was built now."""
+) -> tuple[VectorStore, Embedder, str, bool]:
+    """Build or reuse the vector index; returns the store, the embedder, the index name and
+    whether the index was built now."""
     collection = _collection(adapter)
     embedder = build_embedder(config, collection)
     fingerprint = embedder.fingerprint
@@ -168,14 +171,35 @@ async def _dense_search(
             if persistent:
                 summary = {"documents": report.documents, "chunks": report.chunks}
                 marker.write_text(json.dumps(summary) + "\n", encoding="utf-8")
-    ready = store
-    await ready.check_embedder(index, fingerprint)
+    await store.check_embedder(index, fingerprint)
+    return store, embedder, index, built
 
+
+def _bm25(keyword: KeywordIndex, index: str) -> Search:
+    async def search(question: str) -> list[ScoredChunk]:
+        return await top_documents(lambda k: keyword.search(index, question, k))
+
+    return search
+
+
+def _dense(store: VectorStore, embedder: Embedder, index: str) -> Search:
     async def search(question: str) -> list[ScoredChunk]:
         vector = await embedder.embed_query(question)
-        return await top_documents(lambda k: ready.search(index, vector, k))
+        return await top_documents(lambda k: store.search(index, vector, k))
 
-    return search, index, embedder.model_id, built
+    return search
+
+
+def _hybrid(retriever: HybridRetriever, index: str) -> Search:
+    """Documents ranked by their best fused chunk. How deep the sources go is the config's
+    ``per_source_k``: fused scores depend on it, so it is not deepened on the fly."""
+
+    async def search(question: str) -> list[ScoredChunk]:
+        everything = 2 * retriever.per_source_k
+        results = await retriever.retrieve(Query(question, index), everything)
+        return _best_per_document(results)[:DEPTH]
+
+    return search
 
 
 async def _answer(item: EvalItem, search: Search, limit: asyncio.Semaphore) -> dict[str, Any]:
@@ -229,10 +253,11 @@ async def run_benchmark(
             "split 'all' is only a sanity check of a single retriever against its published "
             "number; use dev for comparisons and decisions"
         )
-    if len(sources) != 1:
-        raise ValueError(
-            "hybrid retrieval comes in step 2.4; set retrieval.sources to [keyword] or [dense]"
-        )
+    retrieval = config.retrieval
+    if retrieval.query_transform is not None:
+        raise ValueError("retrieval.query_transform is not built yet; remove it for this run")
+    if len(sources) > 1 and retrieval.fusion.type != "rrf":
+        raise ValueError(f"unknown fusion {retrieval.fusion.type!r}; only rrf is built")
     if split == "all":
         say(
             "warning: split 'all' includes the test questions; use it only as a sanity check "
@@ -245,15 +270,30 @@ async def run_benchmark(
 
     index_name: str | None = None
     built = False
-    if sources == ("keyword",):
-        search = await _keyword_search(adapter, config, say)
-        keyword = config.keyword_index
-        models = {
-            "keyword": f"{keyword.type} k1={keyword.k1} b={keyword.b} analyzer={keyword.analyzer}"
-        }
+    models: dict[str, str] = {}
+    store: VectorStore | None = None
+    embedder: Embedder | None = None
+    if "dense" in sources:
+        store, embedder, index_name, built = await _dense_index(adapter, config, say)
+        models["embedder"] = embedder.model_id
+    keyword: KeywordIndex | None = None
+    keyword_name = index_name or config.index_name(_collection(adapter))
+    if "bm25" in sources:
+        keyword = await _keyword_index(adapter, config, keyword_name, say)
+        settings = config.keyword_index
+        models["keyword"] = (
+            f"{settings.type} k1={settings.k1} b={settings.b} analyzer={settings.analyzer}"
+        )
+    if store is not None and embedder is not None and keyword is not None:
+        retriever = HybridRetriever(
+            embedder, store, keyword, retrieval.per_source_k, retrieval.fusion.k
+        )
+        search = _hybrid(retriever, keyword_name)
+    elif store is not None and embedder is not None:
+        search = _dense(store, embedder, keyword_name)
     else:
-        search, index_name, model, built = await _dense_search(adapter, config, say)
-        models = {"embedder": model}
+        assert keyword is not None  # sources names at least one of the two
+        search = _bm25(keyword, keyword_name)
 
     say(f"searching {len(items)} questions")
     limit = asyncio.Semaphore(concurrency)

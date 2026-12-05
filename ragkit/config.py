@@ -217,7 +217,7 @@ class RerankerConfig(_Section):
 
 class RetrievalConfig(_Section):
     # which indexes are searched; both means hybrid, fused as set below
-    sources: tuple[Literal["dense", "keyword"], ...] = ("dense", "keyword")
+    sources: tuple[Literal["bm25", "dense"], ...] = ("bm25", "dense")
     per_source_k: int = Field(default=50, gt=0)
     fusion: FusionConfig = FusionConfig()
     candidates: int = Field(default=40, gt=0)
@@ -227,7 +227,7 @@ class RetrievalConfig(_Section):
     @classmethod
     def _sources_are_named_once(cls, sources: tuple[str, ...]) -> tuple[str, ...]:
         if not sources or len(set(sources)) != len(sources):
-            raise ValueError("sources must name dense, keyword or both, each once")
+            raise ValueError("sources must name bm25, dense or both, each once")
         return sources
 
 

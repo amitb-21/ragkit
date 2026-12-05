@@ -42,7 +42,7 @@ vector_store: { type: faiss, path: data/indexes }   # faiss | memory (takes no p
 keyword_index: { type: bm25, analyzer: english, k1: 0.9, b: 0.4 }   # analyzer: plain | english
 
 retrieval:
-  sources: [dense, keyword]          # one of them alone, or both (hybrid)
+  sources: [bm25, dense]             # one of them alone, or both (hybrid)
   per_source_k: 50
   fusion: { type: rrf, k: 60 }
   candidates: 40

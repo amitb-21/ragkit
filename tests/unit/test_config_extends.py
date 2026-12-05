@@ -54,13 +54,13 @@ def test_broken_extends_are_reported(tmp_path: Path, files: dict[str, str], matc
 
 
 def test_the_default_retrieval_is_hybrid_and_sources_are_checked() -> None:
-    assert AppConfig().retrieval.sources == ("dense", "keyword")
+    assert AppConfig().retrieval.sources == ("bm25", "dense")
     for bad in ([], ["dense", "dense"], ["sparse"]):
         with pytest.raises(ValueError, match="sources"):
             AppConfig(retrieval={"sources": bad})
 
 
-@pytest.mark.parametrize(("name", "source"), [("b0-bm25", "keyword"), ("b1-dense", "dense")])
+@pytest.mark.parametrize(("name", "source"), [("b0-bm25", "bm25"), ("b1-dense", "dense")])
 def test_the_bench_configs_differ_from_base_only_in_retrieval_and_chunker(
     name: str, source: str
 ) -> None:
@@ -81,3 +81,15 @@ def test_the_analyzer_bench_configs_are_b0_with_that_analyzer(analyzer: str) -> 
     assert variant["keyword_index"]["analyzer"] == analyzer
     variant["keyword_index"]["analyzer"] = b0["keyword_index"]["analyzer"]
     assert variant == b0
+
+
+def test_b2_is_hybrid_over_the_same_chunks_with_the_evaluation_depth_per_source() -> None:
+    base = load_config(ROOT / "configs" / "base.yaml").model_dump()
+    b2 = load_config(ROOT / "configs" / "bench" / "b2-hybrid.yaml").model_dump()
+    assert b2["retrieval"]["sources"] == ("bm25", "dense")
+    assert b2["retrieval"]["fusion"] == {"type": "rrf", "k": 60}
+    assert b2["retrieval"]["per_source_k"] == 200
+    assert b2["chunker"]["type"] == "fixed"
+    b2["retrieval"]["per_source_k"] = base["retrieval"]["per_source_k"]
+    b2["chunker"]["type"] = base["chunker"]["type"]
+    assert b2 == base

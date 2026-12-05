@@ -1,0 +1,6 @@
+# B2 (design 15.3): BM25 and dense, fused with RRF. Chunks, embedder and analyzer as in B0 and B1.
+# Each source returns 200 chunks, what B0 and B1 first ask for, so that all three rank about 100
+# documents and Recall@100 compares like with like (the serving default is 50).
+extends: ../base.yaml
+chunker: { type: fixed }
+retrieval: { sources: [bm25, dense], per_source_k: 200 }
