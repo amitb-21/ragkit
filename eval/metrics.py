@@ -74,13 +74,13 @@ def ndcg_at_k(
     ranked: Sequence[str],
     relevance: Mapping[str, int],
     k: int,
-    gain: Gain = "exponential",
+    gain: Gain = "linear",
 ) -> float:
     """DCG of the top ``k`` divided by the DCG of an ideal ranking.
 
-    ``gain="exponential"`` is the design's formula, ``(2^rel - 1) / log2(rank + 1)``. ``"linear"``
-    uses ``rel`` itself, as trec_eval does (and so the published BEIR numbers). The two are equal
-    when all grades are 0 or 1.
+    ``gain="linear"``, the default, sums ``rel / log2(rank + 1)`` as trec_eval does, so results
+    compare with published BEIR numbers. ``"exponential"`` sums ``(2^rel - 1) / log2(rank + 1)``,
+    which rewards highly relevant items more. The two are equal when all grades are 0 or 1.
     """
     if gain not in ("exponential", "linear"):
         raise ValueError(f"gain must be 'exponential' or 'linear', got {gain!r}")

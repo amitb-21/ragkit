@@ -236,7 +236,7 @@ ragkit-project/
 | Need | Choice |
 |---|---|
 | Python | 3.12, managed by `uv` |
-| Lint / format / types | ruff, mypy (strict on `ragkit/`) |
+| Lint / format / types | ruff, mypy (strict on `ragkit/` and `eval/`) |
 | Tests | pytest, hypothesis (property tests), respx or vcrpy (recorded HTTP), pytest-asyncio |
 | Config | pydantic v2, pydantic-settings, PyYAML |
 | Embeddings | sentence-transformers; start with `BAAI/bge-small-en-v1.5` (384-dim, CPU) |
@@ -272,6 +272,7 @@ change.
   uv run pytest -q          # 1 passed
   uv run ruff check .       # All checks passed
   uv run mypy ragkit        # Success
+  uv run mypy eval          # Success
   ```
   Push to GitHub: the CI workflow runs green.
 - **Done when:** the full check passes locally and in CI; `data/` and `.env` are ignored
@@ -680,6 +681,8 @@ change.
   reported; ACL applied to referenced chunks.
 
 ### Step 9.3 — Structure-aware vs fixed chunking (B4)
+- **Metrics (D60):** document-level metrics, span recall at an equal token budget (build that
+  metric in this step) and answer quality; chunk-level recall is not comparable across chunkers.
 - Run B3 with fixed chunks vs B4 with structure-aware chunks on MultiHop-RAG, LegalBench-RAG and
   BEIR. Keep structure-aware only if it wins (§14.3).
 

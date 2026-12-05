@@ -60,7 +60,11 @@ section = st.tuples(words, st.lists(block, min_size=1, max_size=5).filter(no_adj
 
 
 # assert_valid_document is stateless, so sharing the fixture across examples is safe.
-@settings(max_examples=250, suppress_health_check=[HealthCheck.function_scoped_fixture])
+# No deadline: each example writes and reads a file, so its time mostly reflects the machine's load
+# (a 362 ms outlier against the usual few ms made this test fail now and then).
+@settings(
+    max_examples=250, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
+)
 @given(title=words, sections=st.lists(section, min_size=1, max_size=4))
 def test_rendered_markdown_parses_back_to_the_same_blocks(
     tmp_path_factory: pytest.TempPathFactory,

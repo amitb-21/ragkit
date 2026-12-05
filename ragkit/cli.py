@@ -20,7 +20,7 @@ from ragkit.ingest.pipeline import IngestPipeline, discover_files, read_document
 from ragkit.models import Chunk, Document, ScoredChunk
 from ragkit.ports import Chunker, Loader
 from ragkit.retrieve.search import dense_search, rebuild_keyword_index
-from ragkit.stores.factory import build_keyword_index, build_vector_store
+from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="ragkit command line.")
 
@@ -147,15 +147,17 @@ async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
         typer.echo(
             "warning: the memory vector store keeps nothing after this command ends", err=True
         )
-    pipeline = IngestPipeline(
-        registry.create("chunker", config.chunker_spec(collection)),
-        build_embedder(config, collection),
-        build_vector_store(config, recover=True),  # this process is the writer
-        build_keyword_index(config),
-    )
-    failures: list[tuple[Path, str]] = []
-    index = config.index_name(collection)
-    report = await pipeline.ingest(index, read_documents(found.files, failures))
+    # Locked before the store is opened: opening it as the writer deletes crash leftovers.
+    with ingest_lock(config):
+        pipeline = IngestPipeline(
+            registry.create("chunker", config.chunker_spec(collection)),
+            build_embedder(config, collection),
+            build_vector_store(config, recover=True),  # this process is the writer
+            build_keyword_index(config),
+        )
+        failures: list[tuple[Path, str]] = []
+        index = config.index_name(collection)
+        report = await pipeline.ingest(index, read_documents(found.files, failures))
     for path in found.skipped:
         typer.echo(f"skipped (no loader): {path.as_posix()}")
     for path, reason in failures:

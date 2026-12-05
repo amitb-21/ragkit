@@ -61,19 +61,20 @@ def test_mrr_is_the_mean_over_questions() -> None:
 # --- nDCG -------------------------------------------------------------------------------------
 
 
-def test_ndcg_follows_the_formula_with_graded_relevance() -> None:
+def test_ndcg_with_exponential_gain_follows_the_formula() -> None:
     # grades at ranks 1..5: 0, 2, 0, 1, 0; ideal order: 2, 1, 1
     dcg = (2**2 - 1) / math.log2(3) + (2**1 - 1) / math.log2(5)
     ideal = (2**2 - 1) / math.log2(2) + 1 / math.log2(3) + 1 / math.log2(4)
-    assert ndcg_at_k(RANKED, GRADES, 5) == pytest.approx(dcg / ideal)
+    assert ndcg_at_k(RANKED, GRADES, 5, gain="exponential") == pytest.approx(dcg / ideal)
     at_2 = ((2**2 - 1) / math.log2(3)) / ((2**2 - 1) + 1 / math.log2(3))
-    assert ndcg_at_k(RANKED, GRADES, 2) == pytest.approx(at_2)
+    assert ndcg_at_k(RANKED, GRADES, 2, gain="exponential") == pytest.approx(at_2)
 
 
-def test_ndcg_with_linear_gain_uses_the_grade_itself() -> None:
+def test_ndcg_by_default_uses_the_grade_itself_as_trec_eval_does() -> None:
     dcg = 2 / math.log2(3) + 1 / math.log2(5)
     ideal = 2 / math.log2(2) + 1 / math.log2(3) + 1 / math.log2(4)
-    assert ndcg_at_k(RANKED, GRADES, 5, gain="linear") == pytest.approx(dcg / ideal)
+    assert ndcg_at_k(RANKED, GRADES, 5) == pytest.approx(dcg / ideal)
+    assert ndcg_at_k(RANKED, GRADES, 5, gain="linear") == ndcg_at_k(RANKED, GRADES, 5)
 
 
 def test_ndcg_is_one_for_an_ideal_ranking_and_zero_for_a_useless_one() -> None:
@@ -140,8 +141,9 @@ def test_ndcg_and_recall_agree_with_trec_eval_on_random_runs(k: int, seed: int) 
     exponential = trec(mapped, rankings, f"ndcg_cut_{k}")
     recall = trec(qrels, rankings, f"recall_{k}")
     for q, ranked in rankings.items():
-        assert ndcg_at_k(ranked, qrels[q], k, gain="linear") == pytest.approx(linear[q], abs=1e-9)
-        assert ndcg_at_k(ranked, qrels[q], k) == pytest.approx(exponential[q], abs=1e-9)
+        assert ndcg_at_k(ranked, qrels[q], k) == pytest.approx(linear[q], abs=1e-9)
+        got = ndcg_at_k(ranked, qrels[q], k, gain="exponential")
+        assert got == pytest.approx(exponential[q], abs=1e-9)
         assert recall_at_k(ranked, qrels[q], k) == pytest.approx(recall[q], abs=1e-9)
 
 

@@ -463,3 +463,24 @@ document differ, the implementation plan wins.
 - **Decision:** `EvidenceSpan` without offsets is document-level evidence with a `relevance` grade.
   `RunRecord` has no defaults, so a results row cannot omit a required field. The test oracle for
   nDCG, recall and reciprocal rank is `pytrec_eval-terrier`, a dev-only dependency.
+
+## 2026-12-05 (Step 2.1 follow-ups)
+
+### D57. Linear nDCG gain is the default (replaces that part of D54)
+- **Decision:** `ndcg_at_k` uses `gain="linear"` unless asked for `"exponential"`.
+- **Reason:** comparable with trec_eval and published BEIR numbers; owner's decision.
+
+### D58. One writer per index directory
+- **Decision:** `ragkit ingest` holds an OS lock on `<vector_store.path>/ingest.lock` from before
+  it opens the FAISS store until it finishes; a second ingest fails at once. The system releases
+  the lock if the process dies. `search` takes no lock. Library code that ingests should use
+  `ragkit.stores.factory.ingest_lock`. New dependency: `filelock`.
+
+### D59. Test and check settings
+- **Decision:** `deadline=None` on `test_rendered_markdown_parses_back_to_the_same_blocks` only.
+  `uv run mypy eval` is part of the full check, CI and pre-commit.
+
+### D60. Chunker comparison
+- **Decision:** compare chunkers on document-level metrics, span recall at an equal token budget
+  and answer quality. The token-budget span-recall metric is built in step 9.3.
+

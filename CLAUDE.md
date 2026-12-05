@@ -21,10 +21,11 @@ The full design is in `docs/design/rag_system.pdf`. The step-by-step plan is in
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy ragkit
+uv run mypy eval
 uv run pytest -q
 ```
 
-All four must pass. Never mark a step done with a failing or skipped test.
+All five must pass. Never mark a step done with a failing or skipped test.
 
 ## Rules
 
@@ -36,7 +37,7 @@ All four must pass. Never mark a step done with a failing or skipped test.
 - Never call a paid LLM API without asking first, and state the estimated token cost.
 - Core logic in `ragkit/` depends only on `ragkit/ports.py`, never on a concrete adapter.
   Adapters register through `ragkit/registry.py`.
-- Type hints everywhere; `mypy --strict` on `ragkit/`.
+- Type hints everywhere; `mypy --strict` on `ragkit/` and `eval/`.
 - Configuration comes from YAML plus environment variables (`RAG__SECTION__KEY`). No secrets in
   YAML, code, logs or Git. Secrets live in `.env` (gitignored).
 - Downloaded datasets go in `data/` (gitignored). Never commit datasets, indexes or model weights.

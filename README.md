@@ -12,6 +12,7 @@ uv sync --all-extras
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy ragkit
+uv run mypy eval
 uv run pytest -q
 ```
 

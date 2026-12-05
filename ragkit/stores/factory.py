@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 from ragkit import registry
@@ -9,6 +10,7 @@ from ragkit.config import AppConfig
 from ragkit.ports import KeywordIndex, VectorStore
 from ragkit.stores.index_meta import IndexMetaStore
 from ragkit.stores.keyword import bm25 as _bm25  # noqa: F401  (registers "bm25")
+from ragkit.stores.lock import writer_lock
 from ragkit.stores.vector import memory_store as _memory  # noqa: F401  (registers "memory")
 
 
@@ -59,6 +61,14 @@ def build_vector_store(
         extra["meta"] = meta
     store: VectorStore = _create("vector_store", section, **extra)
     return store
+
+
+def ingest_lock(config: AppConfig) -> AbstractContextManager[None]:
+    """Held by an ingest from before it opens the vector store until it is done. Only the FAISS
+    store keeps files that need it."""
+    if config.vector_store.type == "faiss":
+        return writer_lock(config.vector_store.path)
+    return nullcontext()
 
 
 def build_keyword_index(config: AppConfig) -> KeywordIndex:

@@ -5,6 +5,7 @@ description = "Modular RAG question answering with an evaluation harness and pub
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "filelock>=3.12",
     "sentence-transformers>=3.0",
     "torch>=2.4",
     "numpy>=2.0",
@@ -70,7 +71,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF"]
 strict = true
 plugins = ["pydantic.mypy"]
 python_version = "3.12"
-files = ["ragkit"]
+files = ["ragkit", "eval"]
 
 [[tool.mypy.overrides]]
 module = ["faiss", "faiss.*"]
