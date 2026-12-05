@@ -547,3 +547,11 @@ document differ, the implementation plan wins.
   only, take `english` if its mean paired nDCG@10 difference over the three is positive and no
   dataset has a paired 95% interval entirely below zero; otherwise keep `plain`.
 
+### D70. `english` is the default analyzer
+- **Result on `dev`** (commit `55d2c32`), paired nDCG@10 difference, `english` minus `plain`:
+  SciFact +0.021 [-0.015, +0.060], NFCorpus +0.013 [-0.008, +0.035], FiQA +0.004
+  [-0.018, +0.027]; mean +0.013. No interval on nDCG@10 excludes zero. Recall@100 rises on all
+  three, with intervals above zero (+0.056, +0.014, +0.037).
+- **Decision:** by the rule in D69, `keyword_index.analyzer` defaults to `english`, so
+  `b0-bm25.yaml` now uses it. `b0-bm25-plain.yaml` keeps the earlier behaviour.
+

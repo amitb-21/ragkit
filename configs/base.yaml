@@ -39,7 +39,7 @@ collections: {}                      # per-collection overrides, e.g.:
   #   embedder: { preset: bge-base-en-v1.5 }
 
 vector_store: { type: faiss, path: data/indexes }   # faiss | memory (takes no path) | pgvector
-keyword_index: { type: bm25, analyzer: plain, k1: 0.9, b: 0.4 }   # analyzer: plain | english
+keyword_index: { type: bm25, analyzer: english, k1: 0.9, b: 0.4 }   # analyzer: plain | english
 
 retrieval:
   sources: [dense, keyword]          # one of them alone, or both (hybrid)

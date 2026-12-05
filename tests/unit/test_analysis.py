@@ -94,3 +94,7 @@ async def test_the_analyzer_is_selected_in_config(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("RAG__KEYWORD_INDEX__ANALYZER", "french")
     with pytest.raises(ConfigError, match=r"keyword_index\.analyzer"):
         load_config()
+
+
+def test_english_is_the_default_chosen_on_dev() -> None:  # decision D70
+    assert AppConfig().keyword_index.analyzer == "english"
