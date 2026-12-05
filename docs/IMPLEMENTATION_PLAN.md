@@ -452,9 +452,10 @@ change.
   Confirm the current location before writing the downloader.
 - **Split rule:** BEIR gives test queries with relevance labels. Take a fixed, seeded 30% as dev
   for all tuning; the remaining 70% is test. Commit the ID lists for scifact, nfcorpus and fiqa.
-  **Exception to the dev-only rule:** `--split all` is allowed only for the Step 2.3 sanity check
-  that reproduces a published BM25 number on the full query set with no tuning. Never use `all`
-  for comparisons or decisions.
+  **Exception to the dev-only rule:** `--split all` is allowed only for sanity checks that
+  reproduce a published number for a single retriever on the full query set with no tuning: BM25
+  against the BEIR numbers, and the dense embedder against its published MTEB score (design 15.2).
+  Never use `all` for comparisons or decisions.
 - **Tests first:** the adapter converts a tiny fixture in BEIR format (corpus.jsonl,
   queries.jsonl, qrels.tsv) correctly; the split is deterministic and disjoint.
 - **Verify:** `uv run ragkit bench prepare beir-scifact` prints document and query counts

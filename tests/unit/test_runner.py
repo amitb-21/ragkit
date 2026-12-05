@@ -201,9 +201,27 @@ async def test_building_an_index_respects_the_writer_lock(
     assert not (tmp_path / "results" / "runs.jsonl").exists()
 
 
-async def test_all_is_only_for_the_bm25_sanity_check(adapter: BeirAdapter, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"all.*BM25 sanity check"):
-        await run(adapter, config(tmp_path, "dense"), tmp_path, split="all")
+@pytest.mark.parametrize("source", ["keyword", "dense"])
+async def test_all_runs_a_single_retriever_and_says_it_is_only_a_sanity_check(
+    adapter: BeirAdapter, tmp_path: Path, source: str
+) -> None:
+    said: list[str] = []
+    cfg = config(tmp_path, source)
+    result = await run(adapter, cfg, tmp_path, split="all", progress=said.append)
+    assert (result.record.split, result.record.n_questions) == ("all", 3)
+    assert any("sanity check" in message for message in said)
+    said.clear()
+    await run(adapter, cfg, tmp_path, split="dev", progress=said.append)
+    assert not any("sanity check" in message for message in said)
+
+
+async def test_all_is_refused_for_a_pipeline_that_has_no_published_number(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    hybrid = config(tmp_path, retrieval={"sources": ["dense", "keyword"]})
+    with pytest.raises(ValueError, match=r"'all'.*sanity check.*single retriever"):
+        await run(adapter, hybrid, tmp_path, split="all")
+    assert not (tmp_path / "results").exists()
 
 
 async def test_unsupported_requests_are_refused_before_anything_is_written(

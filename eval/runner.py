@@ -223,14 +223,20 @@ async def run_benchmark(
     sources = config.retrieval.sources
     if split not in ("dev", "test", "all"):
         raise ValueError(f"unknown split {split!r}; use dev, test or all")
+    # Published numbers are for one retriever on a whole test set; nothing else may touch it.
+    if split == "all" and len(sources) != 1:
+        raise ValueError(
+            "split 'all' is only a sanity check of a single retriever against its published "
+            "number; use dev for comparisons and decisions"
+        )
     if len(sources) != 1:
         raise ValueError(
             "hybrid retrieval comes in step 2.4; set retrieval.sources to [keyword] or [dense]"
         )
-    if split == "all" and sources != ("keyword",):
-        raise ValueError(
-            "split 'all' is only for the BM25 sanity check against published numbers; use dev "
-            "for comparisons and decisions"
+    if split == "all":
+        say(
+            "warning: split 'all' includes the test questions; use it only as a sanity check "
+            "against a published number, never to compare or decide"
         )
     commit = git_commit or git_revision()  # before the run, not after hours of indexing
     items = list(adapter.items(split))

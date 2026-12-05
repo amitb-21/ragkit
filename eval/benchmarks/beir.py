@@ -218,7 +218,7 @@ class BeirAdapter:
     def items(self, split: str) -> Iterator[EvalItem]:
         """The items of ``dev``, ``test`` or ``all``; each says which part it belongs to.
 
-        ``all`` is only for reproducing a published number (step 2.3), never for decisions.
+        ``all`` is only for reproducing a published number, never for decisions.
         """
         if split not in ("dev", "test", "all"):
             raise ValueError(f"unknown split {split!r}; use dev, test or all")

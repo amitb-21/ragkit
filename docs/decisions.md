@@ -533,3 +533,7 @@ document differ, the implementation plan wins.
   configuration differs from the commit; files under `docs/` and `eval/results/` do not count.
 - **Decision:** per-question outputs stay local (gitignored); `eval/results/runs.jsonl` is
   committed.
+
+### D68. `split all` for the dense sanity check (replaces that part of D67)
+- **Decision:** `all` is allowed for any single retriever, BM25 or dense, with a printed warning,
+  and refused for combinations. It reproduces a published number and decides nothing.

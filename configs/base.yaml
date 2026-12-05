@@ -66,7 +66,7 @@ cache: { type: memory }              # memory | redis (url from RAG__CACHE__URL)
 
 eval:
   splits_dir: eval/splits
-  split: dev                         # dev | test | all (all only for the Step 2.3 sanity check)
+  split: dev                         # dev | test | all (all only to sanity-check a published number)
   judge:
     type: llm-judge
     llm: { type: openai-compatible, base_url: http://localhost:11434/v1, model: judge-model, timeout_s: 60 }

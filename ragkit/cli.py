@@ -269,7 +269,10 @@ def bench_run(
     config: Annotated[Path, typer.Option("--config", help="Experiment configuration (YAML).")],
     split: Annotated[
         str | None,
-        typer.Option("--split", help="dev (default), test, or all (BM25 sanity check only)."),
+        typer.Option(
+            "--split",
+            help="dev (default), test, or all (sanity check against published numbers only).",
+        ),
     ] = None,
     data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
     results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
