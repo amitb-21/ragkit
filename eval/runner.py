@@ -248,7 +248,9 @@ async def run_benchmark(
     if sources == ("keyword",):
         search = await _keyword_search(adapter, config, say)
         keyword = config.keyword_index
-        models = {"keyword": f"{keyword.type} k1={keyword.k1} b={keyword.b}"}
+        models = {
+            "keyword": f"{keyword.type} k1={keyword.k1} b={keyword.b} analyzer={keyword.analyzer}"
+        }
     else:
         search, index_name, model, built = await _dense_search(adapter, config, say)
         models = {"embedder": model}

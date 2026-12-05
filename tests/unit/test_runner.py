@@ -76,7 +76,8 @@ async def test_a_run_writes_per_question_outputs_and_one_results_row(
     assert record.git_commit == "abc123"
     assert (record.benchmark, record.split, record.index_version) == ("beir-tiny", "all", "v1")
     assert record.n_questions == 3
-    assert record.model_ids == {"keyword": "bm25 k1=0.9 b=0.4"}
+    analyzer = cfg.keyword_index.analyzer
+    assert record.model_ids == {"keyword": f"bm25 k1=0.9 b=0.4 analyzer={analyzer}"}
     assert (record.input_tokens, record.output_tokens, record.cost_usd) == (0, 0, 0.0)
     assert sorted(record.metrics) == ["mrr@10", "ndcg@10", "recall@10", "recall@100"]
     for summary in record.metrics.values():

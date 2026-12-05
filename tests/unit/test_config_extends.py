@@ -71,3 +71,13 @@ def test_the_bench_configs_differ_from_base_only_in_retrieval_and_chunker(
     bench["retrieval"]["sources"] = base["retrieval"]["sources"]
     bench["chunker"]["type"] = base["chunker"]["type"]
     assert bench == base
+
+
+@pytest.mark.parametrize("analyzer", ["plain", "english"])
+def test_the_analyzer_bench_configs_are_b0_with_that_analyzer(analyzer: str) -> None:
+    bench = ROOT / "configs" / "bench"
+    b0 = load_config(bench / "b0-bm25.yaml").model_dump()
+    variant = load_config(bench / f"b0-bm25-{analyzer}.yaml").model_dump()
+    assert variant["keyword_index"]["analyzer"] == analyzer
+    variant["keyword_index"]["analyzer"] = b0["keyword_index"]["analyzer"]
+    assert variant == b0

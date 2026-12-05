@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from ragkit.models import Chunk, Filter, ScoredChunk
 from ragkit.registry import register
 from ragkit.stores.filters import is_unrestricted, matches
-from ragkit.stores.keyword.analysis import analyze
+from ragkit.stores.keyword.analysis import ANALYZERS
 
 
 @dataclass
@@ -54,11 +54,15 @@ def _empty_state() -> _State:
 
 @register("keyword_index", "bm25")
 class Bm25Index:
-    def __init__(self, k1: float = 0.9, b: float = 0.4) -> None:
+    def __init__(self, k1: float = 0.9, b: float = 0.4, analyzer: str = "plain") -> None:
         if k1 < 0:
             raise ValueError(f"k1 must not be negative, got {k1}")
         if not 0 <= b <= 1:
             raise ValueError(f"b must be between 0 and 1, got {b}")
+        if analyzer not in ANALYZERS:
+            known = ", ".join(sorted(ANALYZERS))
+            raise ValueError(f"unknown analyzer {analyzer!r}; available: {known}")
+        self._analyze = ANALYZERS[analyzer]
         self.k1 = k1
         self.b = b
         self._indexes: dict[str, _State] = {}
@@ -95,7 +99,7 @@ class Bm25Index:
             raise ValueError(f"k must be positive, got {k}")
         with self._lock:
             state = self._indexes.get(index)
-            terms = analyze(text)
+            terms = self._analyze(text)
             if state is None or not state.docs or not terms:
                 return []
             n_docs = len(state.docs)
@@ -139,9 +143,8 @@ class Bm25Index:
 
     # --- internals ------------------------------------------------------------------------
 
-    @staticmethod
-    def _add(state: _State, chunk: Chunk) -> None:
-        tokens = analyze(chunk.embed_text)
+    def _add(self, state: _State, chunk: Chunk) -> None:
+        tokens = self._analyze(chunk.embed_text)
         number = state.next_number
         state.next_number += 1
         counts = Counter(tokens)

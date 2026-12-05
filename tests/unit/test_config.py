@@ -181,6 +181,8 @@ def _leaf_paths(data: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]
 def _mutate(value: Any, path: tuple[str, ...]) -> Any:
     if path == ("collections",):
         return {"x": {"embedder": {"type": "fake", "model": "fake", "dim": 8}}}
+    if path == ("keyword_index", "analyzer"):
+        return "english" if value != "english" else "plain"  # only these two exist
     if path == ("retrieval", "sources"):
         return ["keyword"]  # only "dense" and "keyword" exist
     if path == ("eval", "split"):

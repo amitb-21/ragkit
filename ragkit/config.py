@@ -200,6 +200,7 @@ class VectorStoreConfig(_Section):
 
 class KeywordIndexConfig(_Section):
     type: str = "bm25"  # bm25 | postgres-fts
+    analyzer: Literal["plain", "english"] = "plain"  # english: stop words removed, Porter stems
     k1: float = Field(default=0.9, ge=0)  # bm25: term-frequency saturation
     b: float = Field(default=0.4, ge=0, le=1)  # bm25: length normalisation
 

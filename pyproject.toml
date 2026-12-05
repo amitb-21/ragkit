@@ -16,6 +16,7 @@ dependencies = [
     "selectolax>=1.0.2",
     "tokenizers>=0.23.3",
     "typer>=0.29.3",
+    "snowballstemmer>=2.2",
 ]
 
 [project.optional-dependencies]
@@ -74,7 +75,7 @@ python_version = "3.12"
 files = ["ragkit", "eval"]
 
 [[tool.mypy.overrides]]
-module = ["faiss", "faiss.*", "pyarrow", "pyarrow.*"]
+module = ["faiss", "faiss.*", "pyarrow", "pyarrow.*", "snowballstemmer"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

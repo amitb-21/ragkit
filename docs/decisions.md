@@ -537,3 +537,13 @@ document differ, the implementation plan wins.
 ### D68. `split all` for the dense sanity check (replaces that part of D67)
 - **Decision:** `all` is allowed for any single retriever, BM25 or dense, with a printed warning,
   and refused for combinations. It reproduces a published number and decides nothing.
+
+### D69. English analyzer for BM25
+- **Decision:** `keyword_index.analyzer: plain | english`. `english` removes Lucene's 33 English
+  stop words, then applies the original Porter stemmer (`snowballstemmer`, new dependency). Unlike
+  Lucene's `EnglishAnalyzer` it does not strip possessive `'s` first, and Lucene's Porter code
+  departs slightly from the 1980 algorithm.
+- **Rule for the default, fixed before any `english` run:** on `dev` of SciFact, NFCorpus and FiQA
+  only, take `english` if its mean paired nDCG@10 difference over the three is positive and no
+  dataset has a paired 95% interval entirely below zero; otherwise keep `plain`.
+

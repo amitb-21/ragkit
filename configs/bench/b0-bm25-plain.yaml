@@ -1,0 +1,3 @@
+# B0 with the plain analyzer, whatever the base default is.
+extends: b0-bm25.yaml
+keyword_index: { analyzer: plain }
