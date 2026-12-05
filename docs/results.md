@@ -81,3 +81,47 @@ From here on B0 means BM25 with `english`. The B0 rows in the first table above 
 Against B0 `english`, dense (B1) on `dev` is 0.769 against 0.731 on SciFact and 0.322 against 0.287
 on NFCorpus.
 
+## Step 2.4: the first ladder, B0 to B2, on `dev` (commit `e8dc24e`)
+
+B0 is BM25 (`english`), B1 dense (bge-small-en-v1.5), B2 both fused with reciprocal rank fusion
+(k = 60). All use the same fixed 400-token chunks. B2 takes 200 chunks from each source, so that
+all three rank about 100 documents (the serving default is 50; fixed in advance, not tuned).
+
+| Dataset | Questions | Config | nDCG@10 [95% CI] | MRR@10 | Recall@10 | Recall@100 [95% CI] |
+|---|---|---|---|---|---|---|
+| SciFact | 90 | B0 BM25 | 0.731 [0.649, 0.808] | 0.707 | 0.819 | 0.944 [0.889, 0.989] |
+| SciFact | 90 | B1 dense | 0.769 [0.693, 0.840] | 0.741 | 0.867 | 0.944 [0.889, 0.989] |
+| SciFact | 90 | B2 hybrid | 0.788 [0.716, 0.853] | 0.760 | 0.899 | 0.967 [0.922, 1.000] |
+| NFCorpus | 97 | B0 BM25 | 0.287 [0.230, 0.345] | 0.486 | 0.093 | 0.209 [0.167, 0.255] |
+| NFCorpus | 97 | B1 dense | 0.322 [0.257, 0.386] | 0.506 | 0.095 | 0.245 [0.202, 0.291] |
+| NFCorpus | 97 | B2 hybrid | 0.335 [0.273, 0.396] | 0.537 | 0.109 | 0.256 [0.212, 0.304] |
+| FiQA | 194 | B0 BM25 | 0.245 [0.202, 0.289] | 0.303 | 0.314 | 0.542 [0.484, 0.599] |
+| FiQA | 194 | B1 dense | 0.399 [0.347, 0.453] | 0.479 | 0.459 | 0.671 [0.616, 0.725] |
+| FiQA | 194 | B2 hybrid | 0.371 [0.323, 0.420] | 0.444 | 0.455 | 0.673 [0.618, 0.727] |
+
+### Paired differences for B2 (95% paired bootstrap over the same questions)
+
+An interval that contains 0 is not a significant difference.
+
+| Dataset | Comparison | nDCG@10 | Recall@100 | Questions better / worse / same (nDCG@10) |
+|---|---|---|---|---|
+| SciFact | B2 - B0 | +0.057 [+0.021, +0.092] | +0.022 [+0.000, +0.056] | 26 / 4 / 60 |
+| SciFact | B2 - B1 | +0.019 [-0.013, +0.051] | +0.022 [+0.000, +0.056] | 15 / 10 / 65 |
+| NFCorpus | B2 - B0 | +0.048 [+0.028, +0.069] | +0.047 [+0.025, +0.076] | 42 / 18 / 37 |
+| NFCorpus | B2 - B1 | +0.013 [-0.006, +0.033] | +0.011 [-0.006, +0.030] | 36 / 26 / 35 |
+| FiQA | B2 - B0 | +0.126 [+0.100, +0.154] | +0.130 [+0.095, +0.169] | 94 / 12 / 88 |
+| FiQA | B2 - B1 | -0.028 [-0.063, +0.006] | +0.002 [-0.028, +0.032] | 49 / 64 / 81 |
+
+### Interpretation
+
+- **SciFact:** hybrid beats BM25 on nDCG@10; its lead over dense, and both Recall@100 gains (at
+  ceiling, interval reaching 0), are not significant on 90 questions.
+- **NFCorpus:** hybrid beats BM25 on both metrics; it is slightly ahead of dense, but not
+  significantly.
+- **FiQA:** dense is far stronger than BM25, and fusing the two equally gives no gain over dense
+  alone: nDCG@10 is lower (not significantly) and Recall@100 is the same.
+
+So on these three sets hybrid is clearly better than BM25 but not shown to be better than dense
+alone. The paired tables and the changed questions come from `ragkit bench report <benchmark>`
+(add `--baseline b1-dense` for the second comparison).
+
