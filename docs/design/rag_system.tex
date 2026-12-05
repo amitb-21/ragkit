@@ -676,10 +676,14 @@ class Embedder(Protocol):
     async def embed_query(self, text: str) -> np.ndarray: ...                 # (dim,)
 
 class VectorStore(Protocol):
-    async def upsert(self, index: str, chunks: Sequence[Chunk], vectors: np.ndarray) -> None: ...
+    async def upsert(self, index: str, chunks: Sequence[Chunk], vectors: np.ndarray,
+                     *, embedder: EmbedderFingerprint) -> None: ...   # first upsert binds
     async def delete_doc(self, index: str, doc_id: str) -> None: ...
     async def search(self, index: str, vector: np.ndarray, k: int,
                      flt: Filter | None = None) -> list[ScoredChunk]: ...
+    async def check_embedder(self, index: str, fp: EmbedderFingerprint) -> None: ...
+    async def list_chunks(self, index: str) -> list[Chunk]: ...  # rebuilds keyword index
+    async def save(self) -> None: ...                            # persist to disk
 
 class KeywordIndex(Protocol):
     async def upsert(self, index: str, chunks: Sequence[Chunk]) -> None: ...
@@ -1096,6 +1100,12 @@ listing. With FAISS (no transactions), a crash between delete and upsert can bri
 a document; rerunning ingestion repairs it. With pgvector, delete and upsert share one
 transaction.
 
+Ingestion embeds a batch \emph{before} deleting the old chunks, so a wrong model or a failed
+embedding leaves the old version intact, and it calls \code{save()} after each batch. SQLite
+commits at once but FAISS is written only on \code{save()}; on opening, rows without vectors
+and vectors without rows are dropped. Only the ingesting (writer) process runs that cleanup:
+a reader that opens the store mid-ingest must not delete the writer's unsaved chunks.
+
 \subsection{Embedding at Scale}
 
 \begin{itemize}[leftmargin=*]
@@ -1472,7 +1482,8 @@ run can be replayed later.
 \toprule
 Adapter & Notes \\
 \midrule
-FAISS & In-process, fastest to start, saved to files. Stores vectors only, so chunk text and metadata live in SQLite next to it, joined by integer IDs (\code{IndexIDMap}). Filtering is done by over-fetching and post-filtering. Some index types (e.g.\ HNSW) do not support removal, so deletes are tombstones until a rebuild. \\
+memory & NumPy brute force; the reference every other store is tested against. Persists only to a directory given in code; a path set in configuration is rejected, because sharing files with FAISS could delete rows. \\
+FAISS & In-process, fastest to start, saved to files. Stores vectors only, so chunk text and metadata live in SQLite next to it, joined by integer IDs (\code{IndexIDMap}). Filters run inside the search through an ID selector, so a selective filter still returns $k$ results. Some index types (e.g.\ HNSW) do not support removal, so deletes are tombstones until a rebuild. \\
 pgvector & PostgreSQL extension: vectors, text, and metadata in one table, transactions, SQL filters, HNSW or IVFFlat indexes. The default for a single deployable service. \\
 Qdrant (or similar) & Dedicated vector database with sharding, replication, and payload filtering; the scale-out option. \\
 \bottomrule
@@ -1507,7 +1518,15 @@ LIMIT $4;
 \textbf{Filtered ANN search:} when a filter is very selective, an approximate index can
 return fewer than $k$ matching rows, because it finds nearest neighbors first and filters
 afterwards. Test with your real filters; mitigations are over-fetching, store-specific
-filtered search options, or a separate index per large tenant.
+filtered search options (the FAISS adapter passes an ID selector into the search), or a
+separate index per large tenant.
+
+\textbf{Access-control filters are closed:} a chunk with no \code{acl} key, or an empty list,
+never matches an ACL filter. A search without an ACL filter sees every chunk.
+
+\textbf{Embedder binding:} the first upsert into an index records the embedder fingerprint
+(model, dim, prefixes, normalisation). A later upsert or a query with a different
+fingerprint fails with a ``re-index'' error before anything is changed.
 
 \subsection{ANN Index Choices}
 
@@ -1528,8 +1547,12 @@ HNSW & Multi-layer proximity graph searched greedily & \code{M} (graph degree) a
 \subsection{Keyword Index Adapters}
 
 \begin{itemize}[leftmargin=*]
-  \item \code{bm25}: an in-process BM25 (your own implementation, or the
-        \code{rank-bm25} package); rebuilt on load; fine for tens of thousands of chunks.
+  \item \code{bm25}: an in-process BM25, written from scratch (Lucene IDF, $k_1=0.9$,
+        $b=0.4$, the Pyserini defaults, so results compare with published BEIR baselines).
+        It lives in memory and is rebuilt at start-up from the chunks the vector store
+        holds (\code{list\_chunks}); fine for tens of thousands of chunks. Tested against
+        \code{bm25s} with \code{method="lucene"}, which omits the $(k_1+1)$ factor, so scores
+        are compared up to that constant and rankings exactly.
   \item \code{postgres-fts}: PostgreSQL full-text search. Its ranking functions are not
         BM25, so measure the difference.
   \item \code{search-engine-http}: calls the search engine from your other project through
