@@ -1926,8 +1926,19 @@ Prompt injection & Adversarial documents planted in a benchmark corpus \\
 \text{MRR} = \frac{1}{|Q|}\sum_{q}\frac{1}{\text{rank}_q}
 \]
 \[
-\text{nDCG@}k = \frac{\sum_{i=1}^{k} (2^{\text{rel}_i}-1)/\log_2(i+1)}{\text{ideal DCG@}k}
+\text{nDCG@}k = \frac{\sum_{i=1}^{k} \text{rel}_i/\log_2(i+1)}{\text{ideal DCG@}k}
 \]
+The gain is linear ($\text{rel}_i$), as in \code{trec\_eval}, which produced the published BEIR
+numbers, so results compare directly. The exponential gain $2^{\text{rel}_i}-1$ is available as
+an option; the two agree when all grades are 0 or 1 and differ only on graded datasets such as
+NFCorpus. Metrics are checked against \code{pytrec\_eval} on random runs.
+
+\textbf{Comparing chunkers fairly.} With span labels, the number of relevant chunks depends on
+the chunker, so chunk-level recall is not comparable across chunkers, and larger chunks look
+better at the same $k$ simply because they carry more text. Chunkers are therefore compared on
+(1) document-level metrics (a chunk ranking mapped to documents at their best chunk),
+(2) span recall at an equal context budget in tokens (the fraction of gold-span characters
+covered by the top results that fit in, say, 1{,}000 tokens), and (3) end-to-end answer quality.
 
 \textbf{Answers:}
 \begin{itemize}[leftmargin=*]
@@ -2185,12 +2196,23 @@ class BenchmarkAdapter(Protocol):
 \end{lstlisting}
 
 \begin{lstlisting}[language=bash]
-ragkit bench prepare multihop-rag          # download, convert, build index (collection "bench-multihop")
+ragkit bench prepare multihop-rag          # download (pinned revision), convert, freeze split
 ragkit bench run multihop-rag --config configs/bench/b3-rerank.yaml --split dev
 ragkit bench report multihop-rag           # table with confidence intervals vs. earlier runs
 \end{lstlisting}
 
 \begin{itemize}[leftmargin=*]
+  \item \code{prepare} does not build the index, because the index depends on the configuration
+        (chunker, embedder). The runner builds the index for a configuration, or reuses one whose
+        chunker, embedder and corpus match. Retrieval settings (sources, $k$, fusion, reranking)
+        are not part of that key, so changing them never re-embeds the corpus.
+  \item Datasets are pinned to a commit of their Hugging Face repository, and the split file records
+        that revision. An existing split is never rewritten; data that does not match it is an error.
+  \item Published numbers are reported on a benchmark's whole test set, so the split \code{all}
+        exists only to reproduce them as a sanity check: BM25 against the BEIR/Pyserini numbers,
+        and the dense embedder against its published MTEB retrieval score, which also confirms
+        that the query and document prefixes are right. Every decision uses \code{dev}, and
+        results are reported on \code{test}.
   \item Gold evidence becomes span labels (document ID plus character range) wherever the benchmark
         provides it, so retrieval metrics are computed the same way on every benchmark.
   \item Where a benchmark has its own official scorer, implement it exactly and report it alongside
