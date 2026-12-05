@@ -47,3 +47,37 @@ once.
 Dense is ahead of BM25 on nDCG@10 on both sets. These are separate intervals, and they overlap;
 the paired comparison comes with `bench report` (step 2.4). NFCorpus recall is low for every
 system because its questions have many relevant documents (38 on average).
+
+## Step 2.3: English analyzer for BM25
+
+`keyword_index.analyzer: english` removes Lucene's English stop words and applies Porter stemming.
+
+### Sanity check (split `all`: decides nothing)
+
+| Dataset | Questions | Analyzer | Commit | nDCG@10 [95% CI] | Recall@100 | Published nDCG@10 |
+|---|---|---|---|---|---|---|
+| SciFact | 300 | plain | `97224bc` | 0.662 [0.615, 0.707] | 0.879 | about 0.66 |
+| SciFact | 300 | english | `ef16caf` | 0.680 [0.636, 0.724] | 0.925 | about 0.66 |
+| NFCorpus | 323 | plain | `97224bc` | 0.304 [0.270, 0.338] | 0.236 | about 0.33 |
+| NFCorpus | 323 | english | `ef16caf` | 0.317 [0.283, 0.352] | 0.247 | about 0.33 |
+
+With `english`, NFCorpus is 1.3 points below the published value (2.6 with `plain`) and SciFact is
+2 points above it.
+
+### Choosing the default, on `dev` only (commit `55d2c32`)
+
+| Dataset | Questions | plain nDCG@10 | english nDCG@10 | Paired difference [95% CI] | Recall@100 difference [95% CI] |
+|---|---|---|---|---|---|
+| SciFact | 90 | 0.710 | 0.731 | +0.021 [-0.015, +0.060] | +0.056 [+0.011, +0.111] |
+| NFCorpus | 97 | 0.274 | 0.287 | +0.013 [-0.008, +0.035] | +0.014 [+0.003, +0.024] |
+| FiQA | 194 | 0.241 | 0.245 | +0.004 [-0.018, +0.027] | +0.037 [+0.001, +0.074] |
+
+The rule was written down before any `english` run (decision D69): take `english` if the mean
+paired nDCG@10 difference is positive and no dataset's interval lies entirely below zero. The mean
+is +0.013, so `english` is now the default (D70). The nDCG@10 gain is small and not significant on
+any single dataset; the clearer effect is on Recall@100.
+
+From here on B0 means BM25 with `english`. The B0 rows in the first table above used `plain`.
+Against B0 `english`, dense (B1) on `dev` is 0.769 against 0.731 on SciFact and 0.322 against 0.287
+on NFCorpus.
+
