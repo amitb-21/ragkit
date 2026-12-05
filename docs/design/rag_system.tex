@@ -852,7 +852,7 @@ keyword_index: { type: bm25, k1: 0.9, b: 0.4, analyzer: english }  # analyzer: p
 
 retrieval:
   sources: [bm25, dense]             # [bm25] = B0, [dense] = B1, both = hybrid
-  per_source_k: 50
+  per_source_k: 50                   # benchmarks use 200 so Recall@100 compares fairly
   fusion: { type: rrf, k: 60 }
   candidates: 40
   query_transform: null              # null | rewrite | multi-query | hyde
