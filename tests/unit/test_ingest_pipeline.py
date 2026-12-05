@@ -162,14 +162,15 @@ def test_discovery_walks_a_directory_in_order_and_reports_what_it_skips(tmp_path
     write(tmp_path / ".hidden.md")
     write(tmp_path / ".git" / "x.md")
     found = discover_files([tmp_path], [MarkdownLoader()])
-    assert [path for path, _ in found.files] == sorted([a, b])
+    assert [f.path for f in found.files] == sorted([a, b])
+    assert [f.doc_id for f in found.files] == ["b.md", "sub/a.md"]
     assert found.skipped == [other]
 
 
 def test_a_file_named_twice_is_ingested_once(tmp_path: Path) -> None:
     a = write(tmp_path / "a.md")
     found = discover_files([a, tmp_path], [MarkdownLoader()])
-    assert [path for path, _ in found.files] == [a]
+    assert [f.path for f in found.files] == [a]
 
 
 def test_a_named_file_no_loader_accepts_and_a_missing_path_are_errors(tmp_path: Path) -> None:
@@ -183,10 +184,25 @@ def test_a_named_file_no_loader_accepts_and_a_missing_path_are_errors(tmp_path: 
 def test_a_file_that_fails_to_load_is_recorded_and_the_rest_continue(tmp_path: Path) -> None:
     bad = tmp_path / "bad.md"
     bad.write_bytes(b"\xff\xfe\x00 not utf-8 \xff")
-    good = write(tmp_path / "good.md")
+    write(tmp_path / "good.md")
     found = discover_files([tmp_path], [MarkdownLoader()])
     failures: list[tuple[Path, str]] = []
     docs = list(read_documents(found.files, failures))
-    assert [d.doc_id for d in docs] == [good.as_posix()]
+    assert [d.doc_id for d in docs] == ["good.md"]
+    assert docs[0].metadata["source"] == "good.md"
     assert [path for path, _ in failures] == [bad]
     assert "UTF-8" in failures[0][1]
+
+
+def test_a_file_inside_a_named_directory_keeps_the_directory_relative_id(tmp_path: Path) -> None:
+    a = write(tmp_path / "sub" / "a.md")
+    for order in ([a, tmp_path], [tmp_path, a]):  # the order of the arguments does not matter
+        found = discover_files(order, [MarkdownLoader()])
+        assert [f.doc_id for f in found.files] == ["sub/a.md"]
+
+
+def test_two_files_that_would_get_the_same_id_are_refused(tmp_path: Path) -> None:
+    write(tmp_path / "one" / "README.md")
+    write(tmp_path / "two" / "README.md")
+    with pytest.raises(ValueError, match=r"same document ID 'README\.md'.*one.*two"):
+        discover_files([tmp_path / "one", tmp_path / "two"], [MarkdownLoader()])

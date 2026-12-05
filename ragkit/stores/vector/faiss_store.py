@@ -5,8 +5,12 @@ integer IDs. Everything is kept under one directory (by default ``data/indexes``
 git-ignored): ``<index>.faiss`` files, ``metadata.sqlite`` and ``index-meta.sqlite``.
 
 Filters are applied inside the search (an ID selector), so a selective filter still returns ``k``
-results when they exist. ``save()`` writes the FAISS files; chunk rows are committed at once, so
-after a crash the store drops whichever side lacks its partner (rerun ingestion to repair).
+results when they exist. ``save()`` writes the FAISS files; chunk rows are committed at once.
+
+Only the writer, the ingesting process, opens the store with ``recover=True``, which drops whatever
+a crashed ingest left without its partner (rerun ingestion to repair). Every other process opens it
+without deleting anything: what looks orphaned may be the unsaved work of a running ingest. There
+must be only one writer at a time.
 """
 
 from __future__ import annotations
@@ -39,7 +43,10 @@ def _selector(ids: Sequence[int]) -> Any:
 @register("vector_store", "faiss")
 class FaissVectorStore:
     def __init__(
-        self, path: str | Path = "data/indexes", meta: IndexMetaStore | None = None
+        self,
+        path: str | Path = "data/indexes",
+        meta: IndexMetaStore | None = None,
+        recover: bool = False,
     ) -> None:
         self._dir = Path(path)
         self._dir.mkdir(parents=True, exist_ok=True)
@@ -49,6 +56,8 @@ class FaissVectorStore:
         self._dirty: set[str] = set()
         self._lock = threading.RLock()
         self._load()
+        if recover:
+            self._recover()
 
     # --- persistence ----------------------------------------------------------------------
 
@@ -58,6 +67,9 @@ class FaissVectorStore:
     def _load(self) -> None:
         for file in sorted(self._dir.glob("*.faiss")):
             self._indexes[index_from_stem(file.stem)] = faiss.read_index(str(file))
+
+    def _recover(self) -> None:
+        """Keep rows and vectors in step after a crash: drop whichever has no partner."""
         for name in self._chunks.index_names():
             if name not in self._indexes:  # rows whose vectors were never saved
                 self._chunks.delete_index(name)
@@ -68,6 +80,7 @@ class FaissVectorStore:
             orphans = sorted(vector_ids - row_ids)
             if orphans:
                 idx.remove_ids(_selector(orphans))
+                self._dirty.add(name)
 
     async def save(self) -> None:
         with self._lock:
@@ -141,13 +154,21 @@ class FaissVectorStore:
                 selector = _selector(allowed)
                 params = faiss.SearchParameters()
                 params.sel = selector
-            scores, ids = idx.search(query.reshape(1, -1), min(k, idx.ntotal), params=params)
-            del selector  # kept alive until the search has finished
-            hit_ids = [int(i) for i in ids[0] if i != -1]
-            found = self._chunks.get_chunks(index, hit_ids)
-            results = [
-                ScoredChunk(found[int(i)], float(s), "dense")
-                for i, s in zip(ids[0], scores[0], strict=True)
-                if i != -1 and int(i) in found
-            ]
-            return results
+            fetch = min(k, idx.ntotal)
+            while True:
+                scores, ids = idx.search(query.reshape(1, -1), fetch, params=params)
+                hit_ids = [int(i) for i in ids[0] if i != -1]
+                found = self._chunks.get_chunks(index, hit_ids)
+                results = [
+                    ScoredChunk(found[int(i)], float(s), "dense")
+                    for i, s in zip(ids[0], scores[0], strict=True)
+                    if i != -1 and int(i) in found
+                ]
+                # While a writer is busy, some saved vectors may have no row any more; look
+                # further until there are k results or nothing is left to look at.
+                exhausted = len(hit_ids) < fetch or fetch >= idx.ntotal
+                if len(results) >= k or exhausted:
+                    break
+                fetch = min(2 * fetch, idx.ntotal)
+            del selector  # kept alive until the searches have finished
+            return results[:k]

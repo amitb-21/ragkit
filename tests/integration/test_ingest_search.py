@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from ragkit.ingest import chunkers as _chunkers  # noqa: F401
 from ragkit.ingest.chunkers.structure_aware import StructureAwareChunker
 from ragkit.ingest.loaders import find_loader
 from ragkit.ingest.pipeline import IngestPipeline, discover_files, read_documents
+from ragkit.models import Chunk
 from ragkit.retrieve.search import dense_search, rebuild_keyword_index
 from ragkit.stores.index_meta import EmbedderMismatchError
 from ragkit.stores.keyword.bm25 import Bm25Index
@@ -183,3 +186,91 @@ def test_cli_warns_that_the_memory_store_keeps_nothing(docs_dir: Path, tmp_path:
     code, out = run("ingest", str(docs_dir), "--config", str(path))
     assert code == 0, out
     assert "warning" in out and "memory" in out
+
+
+async def unsaved_chunk(store: FaissVectorStore, index: str) -> Chunk:
+    """Add a chunk the way a running ingest does, without saving yet."""
+    chunk = Chunk("late", "late.md", "hospital words", "hospital words", 0, 14, (), {})
+    embedder = FakeEmbedder(256)
+    vectors = await embedder.embed_documents([chunk.embed_text])
+    await store.upsert(index, [chunk], vectors, embedder=embedder.fingerprint)
+    return chunk
+
+
+async def test_cli_search_during_an_unsaved_ingest_loses_no_chunks(
+    docs_dir: Path, tmp_path: Path
+) -> None:
+    config = config_file(tmp_path)
+    code, out = await asyncio.to_thread(
+        run, "ingest", str(docs_dir), "--collection", "demo", "--config", config
+    )
+    assert code == 0, out
+    writer = FaissVectorStore(path=tmp_path / "idx", recover=True)
+    before = await writer.list_chunks(INDEX)
+    chunk = await unsaved_chunk(writer, INDEX)
+    for mode in ("bm25", "dense"):
+        code, out = await asyncio.to_thread(
+            run, "search", QUERY, "--collection", "demo", "--mode", mode, "--config", config
+        )
+        assert code == 0, out
+    await writer.save()
+    after = FaissVectorStore(path=tmp_path / "idx")
+    assert await after.list_chunks(INDEX) == [*before, chunk]
+    found = await after.search(INDEX, await FakeEmbedder(256).embed_query("hospital words"), 99)
+    assert len(found) == len(before) + 1
+
+
+async def test_cli_ingest_cleans_up_after_a_crashed_ingest(docs_dir: Path, tmp_path: Path) -> None:
+    config = config_file(tmp_path)
+    args = ("ingest", str(docs_dir), "--collection", "demo", "--config", config)
+    assert (await asyncio.to_thread(run, *args))[0] == 0
+    await unsaved_chunk(FaissVectorStore(path=tmp_path / "idx"), INDEX)  # then it "crashed"
+    assert (await asyncio.to_thread(run, *args))[0] == 0
+    left = await FaissVectorStore(path=tmp_path / "idx").list_chunks(INDEX)
+    assert "late" not in {c.chunk_id for c in left}
+
+
+# --- document IDs ---------------------------------------------------------------------------
+
+
+def stored_ids(tmp_path: Path) -> tuple[list[str], list[str]]:
+    chunks = asyncio.run(FaissVectorStore(path=tmp_path / "idx").list_chunks(INDEX))
+    assert all(c.metadata["source"] == c.doc_id for c in chunks)
+    return sorted({c.doc_id for c in chunks}), sorted(c.chunk_id for c in chunks)
+
+
+def test_relative_and_absolute_paths_give_the_same_document_ids(
+    docs_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = config_file(tmp_path)
+    source = tmp_path / "src"
+    (source / "hr").mkdir(parents=True)
+    shutil.copy(docs_dir / "handbook.md", source / "hr" / "handbook.md")
+    shutil.copy(docs_dir / "expenses.pdf", source / "expenses.pdf")
+    shutil.copy(docs_dir / "remote-work.html", source / "remote-work.html")
+    monkeypatch.chdir(tmp_path)
+
+    snapshots = []
+    for spelled in ("src", str(source.resolve()), "./src/", "src/hr/../../src"):
+        code, out = run("ingest", spelled, "--collection", "demo", "--config", config)
+        assert code == 0, out
+        snapshots.append(stored_ids(tmp_path))
+    assert snapshots[0][0] == ["expenses.pdf", "hr/handbook.md", "remote-work.html"]
+    assert all(snapshot == snapshots[0] for snapshot in snapshots)  # nothing stored twice
+
+    monkeypatch.chdir(source)
+    code, out = run("ingest", ".", "--collection", "demo", "--config", config)
+    assert code == 0, out
+    assert stored_ids(tmp_path) == snapshots[0]
+
+
+def test_a_single_file_is_identified_by_its_name(
+    docs_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = config_file(tmp_path)
+    shutil.copy(docs_dir / "handbook.md", tmp_path / "handbook.md")
+    monkeypatch.chdir(tmp_path)
+    for spelled in ("handbook.md", str(tmp_path / "handbook.md")):
+        code, out = run("ingest", spelled, "--collection", "demo", "--config", config)
+        assert code == 0, out
+    assert stored_ids(tmp_path)[0] == ["handbook.md"]

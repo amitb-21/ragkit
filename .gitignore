@@ -41,3 +41,6 @@ eval/results/*
 Thumbs.db
 .idea/
 .vscode/
+
+# Personal notes, not part of the project
+docs/PROGRESS.md

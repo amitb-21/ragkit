@@ -38,8 +38,14 @@ def _create(kind: str, section: Any, **extra: Any) -> Any:
     return registry.create(kind, params)
 
 
-def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None) -> VectorStore:
-    """The configured vector store (see ``_create`` for how settings are handled)."""
+def build_vector_store(
+    config: AppConfig, *, meta: IndexMetaStore | None = None, recover: bool = False
+) -> VectorStore:
+    """The configured vector store (see ``_create`` for how settings are handled).
+
+    ``recover`` is for the one process that writes: it lets a file-backed store drop what a crashed
+    ingest left behind. Stores with transactions have nothing to recover and ignore it.
+    """
     section = config.vector_store
     try:
         from ragkit.stores.vector import faiss_store as _faiss  # noqa: F401  (registers "faiss")
@@ -48,7 +54,9 @@ def build_vector_store(config: AppConfig, *, meta: IndexMetaStore | None = None)
             raise ValueError(
                 "the faiss vector store needs the 'faiss' extra: uv sync --all-extras"
             ) from error
-    extra = {"meta": meta} if meta is not None else {}
+    extra: dict[str, Any] = {"recover": True} if recover else {}
+    if meta is not None:
+        extra["meta"] = meta
     store: VectorStore = _create("vector_store", section, **extra)
     return store
 

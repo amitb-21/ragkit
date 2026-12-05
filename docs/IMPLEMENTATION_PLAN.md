@@ -426,11 +426,6 @@ change.
 
 ## 6. Phase 2 — Evaluation and first benchmark (week 2)
 
-**Working mode from here on (D51):** for the core algorithms (recall@k, nDCG, MRR, RRF, MMR,
-abstention, citation check) the assistant writes the tests and function signatures only, with
-bodies raising `NotImplementedError`, commits and stops. The owner implements them; the assistant
-reviews. Plumbing is built as before.
-
 ### Step 2.1 — Evaluation schema, metrics and statistics
 - **Goal:** trustworthy metric code before any benchmark numbers exist.
 - **Design:** §13.1–13.4 Evaluation Harness.

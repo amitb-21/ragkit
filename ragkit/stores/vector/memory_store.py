@@ -1,7 +1,8 @@
 """Brute-force vector store in numpy: the reference for the contract tests and for FAISS.
 
 With a ``directory`` it persists (``save()`` writes the vectors; chunk rows and index metadata are
-SQLite files there); without one it lives in memory only.
+SQLite files there); without one it lives in memory only. As with the FAISS store, only the writer
+opens it with ``recover=True``; other processes delete nothing on open.
 """
 
 from __future__ import annotations
@@ -30,7 +31,10 @@ _FILE = "vectors.npz"
 @register("vector_store", "memory")
 class MemoryVectorStore:
     def __init__(
-        self, directory: str | Path | None = None, meta: IndexMetaStore | None = None
+        self,
+        directory: str | Path | None = None,
+        meta: IndexMetaStore | None = None,
+        recover: bool = False,
     ) -> None:
         self._dir = Path(directory) if directory is not None else None
         if self._dir is not None:
@@ -43,6 +47,8 @@ class MemoryVectorStore:
         self._lock = threading.RLock()
         if self._dir is not None:
             self._load()
+            if recover:
+                self._recover()
 
     # --- persistence ----------------------------------------------------------------------
 
@@ -59,9 +65,8 @@ class MemoryVectorStore:
                         self._vectors[index_from_stem(stem)] = {
                             int(i): row for i, row in zip(ids, matrix, strict=True)
                         }
-        self._reconcile()
 
-    def _reconcile(self) -> None:
+    def _recover(self) -> None:
         """Keep rows and vectors in step after a crash: drop whichever has no partner."""
         for name in self._chunks.index_names():
             if name not in self._vectors:
@@ -139,7 +144,9 @@ class MemoryVectorStore:
             dim = next(iter(rows.values())).shape[0]
             query = check_query(vector, dim, k)
             allowed = self._chunks.matching_ids(index, flt)
-            ids = sorted(rows) if allowed is None else sorted(set(allowed) & rows.keys())
+            if allowed is None:
+                allowed = self._chunks.all_ids(index)
+            ids = sorted(set(allowed) & rows.keys())
             if not ids:
                 return []
             scores = np.stack([rows[i] for i in ids]) @ query

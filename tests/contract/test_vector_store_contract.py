@@ -22,9 +22,9 @@ DIM = 16
 FP = EmbedderFingerprint("test-model", DIM)
 INDEX = "docs@v1"
 
-FACTORIES: dict[str, Callable[[Path], VectorStore]] = {
-    "memory": lambda path: MemoryVectorStore(directory=path),
-    "faiss": lambda path: FaissVectorStore(path=path),
+FACTORIES: dict[str, Callable[[Path, bool], VectorStore]] = {
+    "memory": lambda path, recover: MemoryVectorStore(directory=path, recover=recover),
+    "faiss": lambda path, recover: FaissVectorStore(path=path, recover=recover),
 }
 
 
@@ -32,7 +32,7 @@ FACTORIES: dict[str, Callable[[Path], VectorStore]] = {
 def open_store(request: pytest.FixtureRequest, tmp_path: Path) -> Callable[[], VectorStore]:
     """Opens (or reopens) the store at one directory, like restarting the process."""
     factory = FACTORIES[request.param]
-    return lambda: factory(tmp_path / "store")
+    return lambda recover=False: factory(tmp_path / "store", recover)
 
 
 def unit_vectors(n: int, dim: int = DIM, seed: int = 0) -> np.ndarray:
@@ -445,7 +445,7 @@ async def test_changes_after_the_last_save_never_leave_the_store_inconsistent(
     await store.delete_doc(INDEX, "c-doc0")
     # (no save: as if the process died here)
 
-    reopened = open_store()
+    reopened = open_store(recover=True)
     results = await reopened.search(INDEX, vectors[5], 100)
     known = {c.chunk_id: c for c in chunks}
     for r in results:
@@ -465,7 +465,7 @@ async def test_changes_after_the_last_save_never_leave_the_store_inconsistent(
 
 def test_every_store_satisfies_the_port(tmp_path: Path) -> None:
     for name, factory in FACTORIES.items():
-        assert isinstance(factory(tmp_path / name), VectorStore), name
+        assert isinstance(factory(tmp_path / name, False), VectorStore), name
 
 
 # --- listing and the query-side embedder check ------------------------------------------------
@@ -507,3 +507,70 @@ async def test_check_embedder_refuses_only_a_different_one(
         await opened.check_embedder(INDEX, FP)
         with pytest.raises(EmbedderMismatchError, match="re-index"):
             await opened.check_embedder(INDEX, other)
+
+
+# --- readers and the writer's recovery --------------------------------------------------------
+
+
+async def test_opening_for_reading_during_an_unsaved_write_loses_no_chunks(
+    open_store: Callable[..., VectorStore],
+) -> None:
+    writer = open_store(recover=True)
+    chunks, vectors = make_chunks(15), unit_vectors(15)
+    await writer.upsert(INDEX, chunks[:10], vectors[:10], embedder=FP)
+    await writer.save()
+    await writer.upsert(INDEX, chunks[10:], vectors[10:], embedder=FP)  # not saved yet
+
+    reader = open_store()
+    assert await reader.list_chunks(INDEX) == chunks
+    seen = {r.chunk.chunk_id for r in await reader.search(INDEX, vectors[0], 50)}
+    assert seen == {c.chunk_id for c in chunks[:10]}
+
+    await writer.save()
+    after = open_store()
+    assert await after.list_chunks(INDEX) == chunks
+    assert len(await after.search(INDEX, vectors[0], 50)) == 15
+
+
+async def test_opening_for_reading_before_the_first_save_loses_no_chunks(
+    open_store: Callable[..., VectorStore],
+) -> None:
+    writer = open_store(recover=True)
+    chunks, vectors = await filled(writer, n=6)
+    reader = open_store()
+    assert await reader.search(INDEX, vectors[0], 5) == []
+    await writer.save()
+    assert len(await open_store().search(INDEX, vectors[0], 50)) == len(chunks)
+
+
+async def test_a_reader_still_gets_k_results_while_the_writer_replaces_chunks(
+    open_store: Callable[..., VectorStore],
+) -> None:
+    writer = open_store(recover=True)
+    chunks, vectors = await filled(writer, n=20, acl=["hr"])
+    await writer.save()
+    await writer.upsert(INDEX, chunks[:12], vectors[:12], embedder=FP)  # not saved yet
+
+    reader = open_store()  # its saved vectors for the first 12 chunks have lost their rows
+    untouched = {c.chunk_id for c in chunks[12:]}
+    for flt in (None, Filter(any_of={"acl": ["hr"]})):
+        results = await reader.search(INDEX, vectors[0], 8, flt)
+        assert {r.chunk.chunk_id for r in results} == untouched
+        scores = [r.score for r in results]
+        assert scores == sorted(scores, reverse=True)
+        assert len(await reader.search(INDEX, vectors[0], 3, flt)) == 3
+
+
+async def test_a_writer_opening_after_a_crash_drops_what_was_never_saved(
+    open_store: Callable[..., VectorStore],
+) -> None:
+    crashed = open_store(recover=True)
+    chunks, vectors = make_chunks(9), unit_vectors(9)
+    await crashed.upsert(INDEX, chunks[:5], vectors[:5], embedder=FP)
+    await crashed.save()
+    await crashed.upsert(INDEX, chunks[5:], vectors[5:], embedder=FP)
+    await crashed.upsert("never-saved@v1", chunks[:2], vectors[:2], embedder=FP)
+
+    writer = open_store(recover=True)
+    assert await writer.list_chunks(INDEX) == chunks[:5]
+    assert await writer.list_chunks("never-saved@v1") == []

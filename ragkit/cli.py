@@ -150,7 +150,7 @@ async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
     pipeline = IngestPipeline(
         registry.create("chunker", config.chunker_spec(collection)),
         build_embedder(config, collection),
-        build_vector_store(config),
+        build_vector_store(config, recover=True),  # this process is the writer
         build_keyword_index(config),
     )
     failures: list[tuple[Path, str]] = []

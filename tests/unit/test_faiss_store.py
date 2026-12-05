@@ -116,7 +116,8 @@ async def test_unsaved_changes_are_dropped_on_reopen_and_saved_ones_survive(
     late = [Chunk("late0", "late", "t", "t", 0, 1, (), {})]
     await store.upsert(INDEX, late, random_unit(1, seed=5), embedder=FP)
 
-    reopened = FaissVectorStore(path=directory)
+    reopened = FaissVectorStore(path=directory, recover=True)
+    assert await reopened.list_chunks(INDEX) == first
     ids = {r.chunk.chunk_id for r in await reopened.search(INDEX, vectors[0], 50)}
     assert ids == {c.chunk_id for c in first}  # the unsaved chunk and its row are gone together
 
@@ -125,7 +126,8 @@ async def test_an_index_that_was_never_saved_is_empty_after_reopen(tmp_path: Pat
     directory = tmp_path / "store"
     store = FaissVectorStore(path=directory)
     await store.upsert(INDEX, chunks_for(3), random_unit(3, seed=6), embedder=FP)
-    reopened = FaissVectorStore(path=directory)
+    reopened = FaissVectorStore(path=directory, recover=True)
+    assert await reopened.list_chunks(INDEX) == []
     assert await reopened.search(INDEX, random_unit(1, seed=7)[0], 5) == []
     await reopened.upsert(INDEX, chunks_for(3), random_unit(3, seed=6), embedder=FP)
     assert len(await reopened.search(INDEX, random_unit(1, seed=7)[0], 5)) == 3

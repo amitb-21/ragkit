@@ -6,8 +6,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from ragkit.models import Document
+
+# A failing property test prints a blob that replays exactly that input (@reproduce_failure),
+# so an intermittent failure is not lost with the terminal output of one run.
+settings.register_profile("ragkit", print_blob=True)
+settings.load_profile("ragkit")
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 

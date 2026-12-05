@@ -422,7 +422,22 @@ document differ, the implementation plan wins.
   exit code is 1. The document ID is the path as given, so ingest a source the same way each time.
   `search` defaults to dense mode and 5 results. `configs/base.yaml` needed no change.
 
-### D51. Core algorithms are written by the owner from step 2.1
-- **Decision:** for metrics (recall@k, nDCG, MRR), RRF, MMR, abstention and the citation check,
-  the assistant writes only tests and signatures (bodies raise `NotImplementedError`), commits and
-  stops; the owner implements; the assistant reviews. Plumbing is still built by the assistant.
+## 2026-12-05 (Step 1.6 fixes)
+
+### D51. Only the writer cleans up on open
+- **Decision:** the memory and FAISS stores delete nothing on open unless built with
+  `recover=True`, which only `ragkit ingest` does. While a writer is replacing chunks, a reader's
+  FAISS search looks further until it has `k` results with rows. One writer at a time.
+- **Reason:** a search during an ingest treated the unsaved chunks as crash leftovers and deleted
+  them.
+
+### D52. Document IDs are relative to the ingest root (replaces the ID rule in D50)
+- **Decision:** a file's ID is its path relative to the named directory, or its name if the file was
+  named directly; `metadata.source` is the same. Two files in one run that would get the same ID are
+  refused. Across runs, the same relative path from another root replaces the earlier document.
+- **Reason:** relative and absolute spellings of one source stored it twice.
+
+### D53. Property-test replay
+- **Decision:** the test profile sets `print_blob=True`. The intermittent loader property test was
+  reproduced as a Hypothesis deadline error (362 ms against 200 ms, 10 ms on replay). The deadline
+  is unchanged pending the owner's decision.
