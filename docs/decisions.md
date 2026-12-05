@@ -605,3 +605,28 @@ document differ, the implementation plan wins.
   removed from error messages, and tracebacks do not show local variables.
 - `Completion` is unchanged; the client returns a subclass with cached tokens and cost.
 
+
+## 2026-12-05 (Step 3.2)
+
+### D77. Context assembly
+- **Decision:** `generation.context_max_tokens` (3000) limits the numbered sources, counted with
+  the chunker's tokenizer, so it is close to the LLM's count but not exact. The budget cuts from the
+  bottom of the ranking (a smaller lower chunk never replaces a higher one). The best chunk is kept
+  even if it alone is over budget, with a warning. Five full-size chunks fit in the default.
+- A source's header is `title > section`, read from the chunk's embed text, so existing indexes
+  need no rebuild.
+- `<sources>` tags inside a source are rewritten to `(sources)`, so a document cannot close the
+  block and pose as instructions.
+- `PromptBuilder.build` returns the messages **and** the sources used, because `[n]` must map to the
+  chunks that survived the budget. Design 6.4 shows it returning messages only.
+
+### D78. Prompt version
+- **Decision:** `generation.prompt: answer_v1` names a file in `ragkit/generate/prompts/`, and the
+  name is in the config hash. A changed prompt needs a new file; a test holds `answer_v1` to the
+  exact text of design 12.2. Neighbour expansion (design 12.1, optional) is not built.
+
+### D79. Reading citations
+- **Decision:** `[1][3]` and `[1, 3]` count; brackets inside code do not. A number outside the
+  provided sources is reported as invalid. A reply counts as `NOT_FOUND` when it begins with that
+  word (quoted, bold or followed by an explanation after punctuation or on a later line); a sentence
+  such as "NOT_FOUND is returned when ..." is an answer.

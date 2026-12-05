@@ -1,0 +1,101 @@
+"""Context assembly (design 12.1): number the best chunks, keep them within a token budget and
+put them into the versioned answer prompt."""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from ragkit.generate.prompts import load_template
+from ragkit.models import Chunk, Message, ScoredChunk
+from ragkit.ports import Tokenizer
+
+_log = logging.getLogger(__name__)
+
+_SOURCES_TAG = re.compile(r"<\s*(/?)\s*sources\s*>", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"\{(sources|question)\}")
+
+
+@dataclass(frozen=True)
+class BuiltPrompt:
+    messages: tuple[Message, ...]
+    sources: tuple[ScoredChunk, ...]  # sources[0] is the one the model sees as [1]
+    context_tokens: int
+    dropped: int  # chunks left out to stay within the token budget
+    version: str
+
+
+def source_header(chunk: Chunk) -> str:
+    """``title > heading > subheading``. Chunks carry the title only in their embed text, which
+    the chunkers build as header, blank line, text."""
+    suffix = f"\n\n{chunk.text}"
+    if chunk.embed_text.endswith(suffix):
+        return chunk.embed_text.removesuffix(suffix)
+    return " > ".join(chunk.heading_path)
+
+
+def _contain(text: str) -> str:
+    """Source text must not be able to close the source block and pose as instructions."""
+    return _SOURCES_TAG.sub(r"(\1sources)", text)
+
+
+def _format_source(number: int, chunk: Chunk) -> str:
+    header = _contain(" ".join(source_header(chunk).split()))
+    label = f"[{number}] ({header})" if header else f"[{number}]"
+    return f"{label} {_contain(chunk.text)}"
+
+
+class PromptBuilder:
+    """``tokenizer`` measures the budget; it need not be the LLM's own, so the count is close
+    rather than exact."""
+
+    def __init__(
+        self,
+        tokenizer: Tokenizer,
+        *,
+        version: str = "answer_v1",
+        context_chunks: int = 5,
+        context_max_tokens: int = 3000,
+    ) -> None:
+        if context_chunks <= 0 or context_max_tokens <= 0:
+            raise ValueError("context_chunks and context_max_tokens must be positive")
+        self._tokenizer = tokenizer
+        self._template = load_template(version)
+        self._context_chunks = context_chunks
+        self._max_tokens = context_max_tokens
+
+    @property
+    def version(self) -> str:
+        return self._template.version
+
+    def build(self, question: str, ranked: Sequence[ScoredChunk]) -> BuiltPrompt:
+        """``ranked`` is best first. The budget cuts from the bottom of the ranking; the best
+        chunk is always kept, so that retrieved evidence never turns into an empty context."""
+        candidates = ranked[: self._context_chunks]
+        entries: list[str] = []
+        used = 0
+        for number, scored in enumerate(candidates, start=1):
+            entry = _format_source(number, scored.chunk)
+            tokens = self._tokenizer.count(entry)
+            if used + tokens > self._max_tokens:
+                if entries:
+                    break
+                _log.warning(
+                    "the best chunk alone has %d tokens, over context_max_tokens (%d); keeping it",
+                    tokens,
+                    self._max_tokens,
+                )
+            entries.append(entry)
+            used += tokens
+        values = {"sources": "\n".join(entries), "question": question}
+        # One pass, so a brace in a source or in the question is never expanded.
+        user = _PLACEHOLDER.sub(lambda match: values[match[1]], self._template.user)
+        return BuiltPrompt(
+            messages=(Message("system", self._template.system), Message("user", user)),
+            sources=tuple(candidates[: len(entries)]),
+            context_tokens=used,
+            dropped=len(candidates) - len(entries),
+            version=self.version,
+        )

@@ -234,7 +234,9 @@ class RetrievalConfig(_Section):
 
 
 class GenerationConfig(_Section):
+    prompt: str = "answer_v1"  # a file in ragkit/generate/prompts/
     context_chunks: int = Field(default=5, gt=0)
+    context_max_tokens: int = Field(default=3000, gt=0)  # counted with chunker.tokenizer
     max_answer_tokens: int = Field(default=500, gt=0)
     abstain_threshold: float = 0.15  # calibrated on the dev set
 
