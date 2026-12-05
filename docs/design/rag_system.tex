@@ -800,7 +800,7 @@ The library is usable without any service:
 
 Configuration is a pydantic-settings model loaded from YAML, with environment overrides
 (\code{RAG\_\_LLM\_\_MODEL=\ldots}). Experiment configs extend the base file and change only
-what the experiment varies. An unknown key, a wrong type or an impossible combination (for
+what the experiment varies, through \code{extends:} (a path relative to the file). An unknown key, a wrong type or an impossible combination (for
 example \code{min\_tokens} $>$ \code{max\_tokens}) fails at load time with its dotted path.
 
 \textbf{Secrets never live in YAML.} API keys, database addresses with passwords and cache URLs
@@ -813,6 +813,7 @@ verifier and Ollama on \code{localhost}. The deployment configs (Section~\ref{se
 pgvector, Redis and LLM verification.
 
 \begin{lstlisting}[language=yaml]
+# an experiment file starts with:  extends: ../base.yaml   and lists only what it changes
 collection: docs
 index_version: v1                    # bump when embedder or chunker changes
 
@@ -846,9 +847,11 @@ collections:                         # optional per-collection overrides
     embedder: { preset: bge-base-en-v1.5 }
 
 vector_store: { type: faiss, path: data/indexes }     # faiss | pgvector (DSN from env)
-keyword_index: { type: bm25, k1: 0.9, b: 0.4 }       # bm25 | postgres-fts | search-engine-http
+keyword_index: { type: bm25, k1: 0.9, b: 0.4, analyzer: english }  # analyzer: plain | english
+                                     # type: bm25 | postgres-fts | search-engine-http
 
 retrieval:
+  sources: [bm25, dense]             # [bm25] = B0, [dense] = B1, both = hybrid
   per_source_k: 50
   fusion: { type: rrf, k: 60 }
   candidates: 40
@@ -1552,7 +1555,10 @@ HNSW & Multi-layer proximity graph searched greedily & \code{M} (graph degree) a
         It lives in memory and is rebuilt at start-up from the chunks the vector store
         holds (\code{list\_chunks}); fine for tens of thousands of chunks. Tested against
         \code{bm25s} with \code{method="lucene"}, which omits the $(k_1+1)$ factor, so scores
-        are compared up to that constant and rankings exactly.
+        are compared up to that constant and rankings exactly. Two analyzers: \code{plain} (case-folded words) and
+        \code{english} (Lucene's English stop words removed, then Porter stemming). The default
+        is \code{english}, chosen on dev: nDCG@10 +0.013 on average (not significant on any one
+        dataset), Recall@100 clearly higher on all three.
   \item \code{postgres-fts}: PostgreSQL full-text search. Its ranking functions are not
         BM25, so measure the difference.
   \item \code{search-engine-http}: calls the search engine from your other project through
