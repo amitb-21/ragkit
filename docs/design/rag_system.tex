@@ -808,8 +808,12 @@ come only from environment variables (\code{RAG\_\_LLM\_\_API\_KEY}, \code{RAG\_
 \ldots{}), normally from a gitignored \code{.env} file. A YAML file that sets one is rejected.
 Secrets are excluded from the configuration hash and never appear in logs or \code{repr}.
 
-\textbf{Defaults run locally without Docker:} FAISS, in-process BM25, an in-memory cache, no
-verifier and Ollama on \code{localhost}. The deployment configs (Section~\ref{sec:deploy}) switch to
+\textbf{Defaults run without Docker:} FAISS, in-process BM25, an in-memory cache, no
+verifier and a small hosted model through the OpenAI API; \code{configs/ollama.yaml} switches to a
+free local model on \code{localhost}. Commands load the \code{RAG\_\_} entries of \code{.env}; tests
+never read the real file. The key is stripped from error messages, sent only over HTTPS or to the
+local machine, and never sent to Ollama. A request that times out is not retried, because the
+provider may still bill it. The deployment configs (Section~\ref{sec:deploy}) switch to
 pgvector, Redis and LLM verification.
 
 \begin{lstlisting}[language=yaml]
@@ -862,11 +866,15 @@ generation:
   context_chunks: 5
   max_answer_tokens: 500
   abstain_threshold: 0.15            # calibrated on the dev split
-llm:
+llm:                                 # OpenAI by default; configs/ollama.yaml for local
   type: openai-compatible            # works with hosted APIs, vLLM, and Ollama
-  base_url: http://localhost:11434/v1
-  model: llama3.1:8b
-  timeout_s: 60                      # api_key only from RAG__LLM__API_KEY
+  base_url: https://api.openai.com/v1
+  model: gpt-6-luna                  # cheapest current small model (2026-12)
+  use_api_key: true                  # key only from RAG__LLM__API_KEY (.env)
+  timeout_s: 60                      # Ollama config uses 300: first call loads the model
+  max_concurrency: 4
+  max_retries: 4                     # 429, 5xx, connection errors; never 400 or timeout
+  prices: { input: 0.10, cached_input: 0.01, output: 0.50 }   # USD per 1M tokens
 verifier: { type: none }             # none | nli | llm-judge
 cache: { type: memory }              # memory | redis (URL from env)
 
