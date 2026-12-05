@@ -231,6 +231,19 @@ async def _answer(item: EvalItem, search: Search, limit: asyncio.Semaphore) -> d
     }
 
 
+def _new_run(results_dir: Path, stem: str) -> tuple[str, Path]:
+    """A run ID nothing has used, and its new directory. Two runs can share a clock reading (on
+    Windows the clock moves in steps of several milliseconds), so a number is added if needed."""
+    run_id, number = stem, 1
+    while True:
+        try:
+            (results_dir / run_id).mkdir(parents=True)
+            return run_id, results_dir / run_id
+        except FileExistsError:
+            number += 1
+            run_id = f"{stem}-{number}"
+
+
 async def run_benchmark(
     adapter: BenchmarkAdapter,
     config: AppConfig,
@@ -302,7 +315,9 @@ async def run_benchmark(
     scored = [output["metrics"] for output in outputs if output["metrics"]]
     now = datetime.now(UTC)
     config_hash = config.config_hash()
-    run_id = f"{now:%Y%m%dT%H%M%S%f}-{adapter.name}-{config_name}-{split}"
+    run_id, directory = _new_run(
+        results_dir, f"{now:%Y%m%dT%H%M%S%f}-{adapter.name}-{config_name}-{split}"
+    )
     record = RunRecord.model_validate(
         {
             "run_id": run_id,
@@ -323,8 +338,6 @@ async def run_benchmark(
             "cost_usd": 0.0,  # retrieval only: no paid calls
         }
     )
-    directory = results_dir / run_id
-    directory.mkdir(parents=True)
     outputs_path = directory / "outputs.jsonl"
     with open(outputs_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.writelines(json.dumps(o, ensure_ascii=False) + "\n" for o in outputs)

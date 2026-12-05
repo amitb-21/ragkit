@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -354,3 +355,21 @@ async def test_a_hybrid_run_takes_per_source_k_from_the_config(
     result = await run(adapter, hybrid_config(tmp_path, per_source_k=1), tmp_path)
     assert result.index_built
     assert all(1 <= len(o["retrieved"]) <= 2 for o in lines(result.outputs_path))
+
+
+async def test_two_runs_in_the_same_clock_tick_get_different_ids(
+    adapter: BeirAdapter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Stopped(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Stopped:
+            return cls(2026, 12, 5, 12, 0, 0, tzinfo=tz)
+
+    monkeypatch.setattr("eval.runner.datetime", Stopped)
+    first = await run(adapter, config(tmp_path), tmp_path)
+    second = await run(adapter, config(tmp_path), tmp_path)
+    third = await run(adapter, config(tmp_path), tmp_path)
+    ids = [r.record.run_id for r in (first, second, third)]
+    assert len(set(ids)) == 3
+    assert [row["run_id"] for row in lines(tmp_path / "results" / "runs.jsonl")] == ids
+    assert all(r.outputs_path.is_file() for r in (first, second, third))
