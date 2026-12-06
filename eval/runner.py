@@ -20,7 +20,7 @@ import json
 import subprocess
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,8 +43,9 @@ from ragkit.ids import stable_id
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.pipeline import IngestPipeline, IngestReport
 from ragkit.models import Query, ScoredChunk
-from ragkit.ports import Chunker, Embedder, KeywordIndex, VectorStore
+from ragkit.ports import Chunker, Embedder, KeywordIndex, Reranker, VectorStore
 from ragkit.retrieve.hybrid import HybridRetriever
+from ragkit.retrieve.rerank import build_reranker
 from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
 
 DEPTH = 100  # documents ranked per question (Recall@100)
@@ -67,6 +68,7 @@ class RunResult:
     outputs_path: Path
     index_name: str | None  # None for a keyword run, which keeps nothing
     index_built: bool
+    latency_ms: dict[str, float] = field(default_factory=dict)  # per question, see _latency
 
 
 def git_revision(directory: Path | None = None) -> str:
@@ -202,12 +204,24 @@ def _hybrid(retriever: HybridRetriever, index: str) -> Search:
     return search
 
 
-async def _answer(item: EvalItem, search: Search, limit: asyncio.Semaphore) -> dict[str, Any]:
-    """One question: retrieve, score, and describe the outcome (a line of ``outputs.jsonl``)."""
+async def _answer(
+    item: EvalItem,
+    search: Search,
+    limit: asyncio.Semaphore,
+    rerank: tuple[Reranker, int] | None = None,
+) -> dict[str, Any]:
+    """One question: retrieve, rerank the best ``candidates`` documents if asked, score, and
+    describe the outcome (a line of ``outputs.jsonl``)."""
+    timings: dict[str, float] = {}
     async with limit:
         started = time.perf_counter()
         results = await search(item.question)
-        elapsed = 1000 * (time.perf_counter() - started)
+        if rerank is not None and results:
+            reranker, candidates = rerank
+            asked = time.perf_counter()
+            results = await reranker.rerank(item.question, results[:candidates], candidates)
+            timings["rerank"] = 1000 * (time.perf_counter() - asked)
+        timings["retrieval"] = 1000 * (time.perf_counter() - started)
     ranked = ranked_documents(results)
     relevance = document_relevance(item.evidence)
     # Questions with nothing relevant (unanswerable ones) have no retrieval score.
@@ -225,10 +239,26 @@ async def _answer(item: EvalItem, search: Search, limit: asyncio.Semaphore) -> d
         "metrics": metrics,
         "answer": None,
         "citations": [],
-        "timings_ms": {"retrieval": elapsed},
+        "timings_ms": timings,
         "input_tokens": 0,
         "output_tokens": 0,
     }
+
+
+def _latency(outputs: list[dict[str, Any]]) -> dict[str, float]:
+    """Time per question in milliseconds: mean, median and 95th percentile of retrieval (with
+    reranking, if any) and the mean of the rerank step. With several questions in flight at once
+    these include waiting for each other: use ``--concurrency 1`` for the time of one question."""
+    times = sorted(o["timings_ms"]["retrieval"] for o in outputs)
+    summary = {
+        "retrieval_mean": sum(times) / len(times),
+        "retrieval_p50": times[len(times) // 2],
+        "retrieval_p95": times[min(len(times) - 1, int(0.95 * len(times)))],
+    }
+    reranks = [o["timings_ms"]["rerank"] for o in outputs if "rerank" in o["timings_ms"]]
+    if reranks:
+        summary["rerank_mean"] = sum(reranks) / len(reranks)
+    return summary
 
 
 def new_run(results_dir: Path, stem: str) -> tuple[str, Path]:
@@ -271,6 +301,11 @@ async def run_benchmark(
         raise ValueError("retrieval.query_transform is not built yet; remove it for this run")
     if len(sources) > 1 and retrieval.fusion.type != "rrf":
         raise ValueError(f"unknown fusion {retrieval.fusion.type!r}; only rrf is built")
+    if split == "all" and config.reranker.type != "none":
+        raise ValueError(
+            "split 'all' is only a sanity check of a single retriever against its published "
+            "number; a run with a reranker has none, use dev"
+        )
     if split == "all":
         say(
             "warning: split 'all' includes the test questions; use it only as a sanity check "
@@ -308,9 +343,13 @@ async def run_benchmark(
         assert keyword is not None  # sources names at least one of the two
         search = _bm25(keyword, keyword_name)
 
+    reranker = build_reranker(config.reranker)
+    rerank = None if reranker is None else (reranker, retrieval.candidates)
+    if reranker is not None:
+        models["reranker"] = getattr(reranker, "model_id", config.reranker.type)
     say(f"searching {len(items)} questions")
     limit = asyncio.Semaphore(concurrency)
-    outputs = await asyncio.gather(*(_answer(item, search, limit) for item in items))
+    outputs = await asyncio.gather(*(_answer(item, search, limit, rerank) for item in items))
 
     scored = [output["metrics"] for output in outputs if output["metrics"]]
     now = datetime.now(UTC)
@@ -343,4 +382,4 @@ async def run_benchmark(
         handle.writelines(json.dumps(o, ensure_ascii=False) + "\n" for o in outputs)
     with open(results_dir / "runs.jsonl", "a", encoding="utf-8", newline="\n") as handle:
         handle.write(record.model_dump_json() + "\n")
-    return RunResult(record, outputs_path, index_name, built)
+    return RunResult(record, outputs_path, index_name, built, _latency(outputs))

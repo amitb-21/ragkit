@@ -134,10 +134,9 @@ class RAGPipeline:
         # The composition root: the only place here that knows how adapters are built.
         from ragkit.generate.llm.factory import build_llm
         from ragkit.retrieve.factory import CollectionRetriever
+        from ragkit.retrieve.rerank import build_reranker
 
-        reranker: Reranker | None = None
-        if config.reranker.type != "none":
-            reranker = registry.create("reranker", config.reranker.model_dump())
+        reranker = build_reranker(config.reranker)
         verifier: CitationVerifier | None = None
         if config.verifier.type != "none":
             verifier = registry.create("verifier", config.verifier.model_dump())

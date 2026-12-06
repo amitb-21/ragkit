@@ -48,7 +48,7 @@ retrieval:
   candidates: 40
   query_transform: null              # null | rewrite | multi-query | hyde
 
-reranker: { type: none, model: cross-encoder/ms-marco-MiniLM-L-6-v2 }  # cross-encoder: step 4.1
+reranker: { type: none, model: cross-encoder/ms-marco-MiniLM-L-6-v2, batch_size: 32, max_length: 512, device: auto }  # none | cross-encoder
 
 generation:
   prompt: answer_v1                  # versioned file in ragkit/generate/prompts/

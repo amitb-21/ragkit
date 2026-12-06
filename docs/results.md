@@ -229,3 +229,66 @@ whistleblower" became "...at the Office of the New York State Attorney General p
 pulling an irrelevant detail out of the history into the query. Later-turn Recall@5 is still
 0.334 with rewriting, so retrieval quality, not rewriting, is now the main limit; the reranker is the
 next step.
+
+## B3: cross-encoder reranker (step 4.1)
+
+`b3-rerank.yaml` is B2 (BM25 + dense, RRF) plus `cross-encoder/ms-marco-MiniLM-L-6-v2` over the best
+chunk of each of the top 40 documents (`mh-b3-rerank.yaml`: over the 40 candidate chunks, keeping 6
+for the prompt). All numbers are on `dev`, retrieval only for BEIR (no cost). Commit `9859331` plus
+step 4.1. Differences are B3 minus B2, paired by question (`ragkit bench compare`).
+
+### BEIR ladder, nDCG@10 on dev
+
+| Dataset | B0 BM25 | B1 dense | B2 hybrid | B3 rerank | B3 - B2, 95% CI | n |
+|---|---|---|---|---|---|---|
+| SciFact | 0.7306 | 0.7688 | **0.7876** | 0.7377 | **-0.050 [-0.087, -0.017]** | 90 |
+| NFCorpus | 0.2872 | 0.3224 | **0.3351** | 0.3285 | -0.007 [-0.026, +0.012] | 97 |
+| FiQA | 0.2446 | **0.3992** | 0.3710 | 0.3823 | +0.011 [-0.017, +0.041] | 194 |
+
+Recall@10, B2 to B3: SciFact 0.899 to 0.874 (-0.025, interval [-0.078, +0.022]), NFCorpus 0.109 to
+0.112, FiQA 0.455 to 0.469; MRR@10: SciFact 0.760 to 0.695 (-0.065 [-0.113, -0.023]), NFCorpus 0.537 to
+0.546, FiQA 0.444 to 0.443. Recall@100 of B3 is limited to the 40 documents it was given (SciFact
+0.956, NFCorpus 0.182, FiQA 0.606) and is not comparable with B0 to B2.
+
+**Reranking did not help on any of the three: it lowered SciFact significantly and changed
+NFCorpus and FiQA by no more than the noise.** The plan expected a gain on most sets. On SciFact 11
+of 90 questions lost 0.3 nDCG@10 or more and 2 gained that much. The scores look sane (logits, the
+gold document still near the top in most cases) and the step's tests pass, so this reads as the model
+and not a defect: a small MS MARCO cross-encoder judges "answers this question" and SciFact asks
+whether a passage supports or refutes a scientific claim. Not yet tried: a larger cross-encoder, more
+candidates, scoring every chunk of a document and not only the best.
+
+### Latency per question, one question at a time (`--concurrency 1`, RTX 3050 GPU)
+
+| Dataset | B2 retrieval, mean ms | B3 retrieval, mean / p50 / p95 ms | of which rerank, mean ms |
+|---|---|---|---|
+| SciFact | 76 | 283 / 277 / 297 | 254 |
+| NFCorpus | 58 | 263 / 253 / 279 | 237 |
+| FiQA | 299 | 326 / 320 / 391 | 218 |
+
+The reranker adds about 220 to 250 ms per question for 40 passages on the GPU. B2's figures were
+taken with 4 questions in flight (retrieval only; they would not be higher alone). On the CPU the
+same 40 long passages (about 450 tokens) took 6.4 s per question against 0.27 s on the GPU, so a
+CPU-only deployment would need fewer candidates, shorter passages or a smaller model. With the
+default `--concurrency 4` the questions wait for each other on the model's lock and the measured
+time is about four times larger (about 1 s).
+
+### MultiHop-RAG end to end, dev (n = 767, gpt-6-luna, estimated at most $0.2749, cost $0.1796)
+
+| | B2 `mh-b2-hybrid` | B3 `mh-b3-rerank` | B3 - B2, 95% CI |
+|---|---|---|---|
+| Accuracy (official) | 0.598 | **0.524** [0.489, 0.559] | **-0.074 [-0.110, -0.039]** |
+| Inference | 0.837 | 0.739 | |
+| Comparison | 0.385 | 0.327 | |
+| Temporal | 0.377 | 0.274 | |
+| Null (abstained) | 0.989 | 0.989 | |
+| False abstention | 0.391 | 0.474 | +0.083 [+0.038, +0.124] |
+
+Every answerable type got worse and the model abstained more often. Hits@10 (0.855) is unchanged by
+construction: it is computed on the retrieved candidates, before reranking. The most likely cause is
+the one the B2 failure analysis named: a multi-hop question needs chunks from two to four
+different articles, and a reranker scoring each chunk against the question alone ranks several
+chunks of the one most similar article above the second article's. That is a hypothesis; the
+outputs do not record which 6 chunks reached the prompt, so it has not been checked. The fixes the
+earlier note named (diversity across articles, query decomposition) are the next steps.
+Run IDs: B2 `20261206T111355624992`, B3 `20261206T145156985092`.

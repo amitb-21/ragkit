@@ -300,7 +300,7 @@ async def test_user_groups_are_refused_until_access_control_exists(tmp_path: Pat
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
-        ("reranker: { type: cross-encoder }\n", "unknown reranker"),
+        ("reranker: { type: colbert }\n", "unknown reranker"),
         ("verifier: { type: nli }\n", "unknown verifier"),
         ("retrieval: { query_transform: hyde }\n", "query_transform"),
     ],

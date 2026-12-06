@@ -213,8 +213,11 @@ class FusionConfig(_Section):
 
 
 class RerankerConfig(_Section):
-    type: str = "none"  # none | cross-encoder (step 4.1)
+    type: str = "none"  # none | cross-encoder | fake (tests)
     model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    batch_size: int = Field(default=32, gt=0)  # passages scored per model call
+    max_length: int = Field(default=512, gt=0)  # tokens of question and passage read together
+    device: str = "auto"  # auto: cuda if torch can see a GPU, else cpu
 
 
 class RetrievalConfig(_Section):

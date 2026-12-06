@@ -373,3 +373,101 @@ async def test_two_runs_in_the_same_clock_tick_get_different_ids(
     assert len(set(ids)) == 3
     assert [row["run_id"] for row in lines(tmp_path / "results" / "runs.jsonl")] == ids
     assert all(r.outputs_path.is_file() for r in (first, second, third))
+
+
+def rerank_config(tmp_path: Path, source: str = "dense", **retrieval: Any) -> AppConfig:
+    return config(
+        tmp_path,
+        source,
+        reranker={"type": "fake"},
+        retrieval={"sources": [source], "candidates": 3, **retrieval},
+    )
+
+
+async def test_a_reranked_run_orders_documents_by_the_reranker_and_records_both_times(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    plain = await run(adapter, config(tmp_path, "dense"), tmp_path)
+    result = await run(adapter, rerank_config(tmp_path), tmp_path)
+    assert result.index_built is False  # the reranker does not change the index
+    assert result.record.model_ids["reranker"] == "fake"
+    assert result.record.config_hash != plain.record.config_hash
+    for output in lines(result.outputs_path):
+        scores = [hit["score"] for hit in output["retrieved"]]
+        assert scores == sorted(scores, reverse=True)
+        assert 1 <= len(output["retrieved"]) <= 3  # only the candidates are reranked
+        docs = [hit["doc_id"] for hit in output["retrieved"]]
+        assert len(docs) == len(set(docs))
+        assert output["timings_ms"]["rerank"] >= 0
+        assert output["timings_ms"]["retrieval"] >= output["timings_ms"]["rerank"]
+    assert "reranker" not in plain.record.model_ids
+    assert all("rerank" not in o["timings_ms"] for o in lines(plain.outputs_path))
+
+
+async def test_the_reranker_only_sees_the_candidates_the_config_asks_for(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    few = await run(adapter, rerank_config(tmp_path, candidates=1), tmp_path)
+    assert all(len(o["retrieved"]) == 1 for o in lines(few.outputs_path))
+
+
+async def test_a_reranked_run_is_not_a_published_number_so_all_is_refused(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="reranker"):
+        await run(adapter, rerank_config(tmp_path), tmp_path, split="all")
+
+
+async def test_a_reranked_hybrid_run_works_on_the_fused_candidates(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    cfg = config(
+        tmp_path,
+        retrieval={"sources": ["bm25", "dense"], "candidates": 4},
+        reranker={"type": "fake"},
+    )
+    result = await run(adapter, cfg, tmp_path)
+    assert all(1 <= len(o["retrieved"]) <= 4 for o in lines(result.outputs_path))
+
+
+async def test_a_run_reports_latency_per_question_with_the_rerank_share(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    plain = await run(adapter, config(tmp_path, "dense"), tmp_path)
+    assert set(plain.latency_ms) == {"retrieval_mean", "retrieval_p50", "retrieval_p95"}
+    reranked = await run(adapter, rerank_config(tmp_path), tmp_path)
+    assert set(reranked.latency_ms) == {
+        "retrieval_mean",
+        "retrieval_p50",
+        "retrieval_p95",
+        "rerank_mean",
+    }
+    assert 0 <= reranked.latency_ms["rerank_mean"] <= reranked.latency_ms["retrieval_mean"]
+    assert reranked.latency_ms["retrieval_p50"] <= reranked.latency_ms["retrieval_p95"]
+
+
+def test_the_run_command_takes_a_concurrency_and_prints_latency(
+    fixtures_dir: Path, tmp_path: Path
+) -> None:
+    data = tmp_path / "data"
+    shutil.copytree(fixtures_dir / "beir" / "tiny", data / "beir-scifact")
+    splits = tmp_path / "splits"
+    made = BeirAdapter("beir-scifact", data / "beir-scifact", splits)
+    freeze_split(
+        made.split_path, "beir-scifact", made.query_ids(), source=DATASETS["beir-scifact"].source()
+    )
+    cfg = tmp_path / "mini.yaml"
+    cfg.write_text(
+        "chunker: { type: fixed, tokenizer: words }\n"
+        "retrieval: { sources: [bm25], candidates: 3 }\n"
+        "reranker: { type: fake }\n"
+        f"eval: {{ splits_dir: '{splits.as_posix()}' }}\n",
+        encoding="utf-8",
+    )
+    args = ["bench", "run", "beir-scifact", "--config", str(cfg), "--data-dir", str(data)]
+    args += ["--results-dir", str(tmp_path / "results"), "--concurrency", "1"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "latency per question (ms)" in result.output and "rerank" in result.output
+    refused = CliRunner().invoke(app, [*args[:-1], "0"])
+    assert refused.exit_code != 0

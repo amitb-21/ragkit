@@ -442,6 +442,7 @@ def _bench_end_to_end(
     limit: int | None,
     estimate: bool,
     retry_of: str | None = None,
+    concurrency: int = 4,
 ) -> None:
     from eval import e2e
     from eval.benchmarks import mtrag, multihop_rag
@@ -471,6 +472,7 @@ def _bench_end_to_end(
             results_dir=results_dir,
             progress=say,
             retry_of=retry_of,
+            concurrency=concurrency,
         )
     )
     record = result.record
@@ -525,6 +527,10 @@ def bench_run(
             help="Ask only the failed questions of this run ID again and record a whole run.",
         ),
     ] = None,
+    concurrency: Annotated[
+        int,
+        typer.Option("--concurrency", min=1, help="Questions in flight at once (1: time one)."),
+    ] = 4,
 ) -> None:
     """Run a benchmark, write per-question outputs and append a results row."""
     from eval import runner
@@ -543,6 +549,7 @@ def bench_run(
                 limit,
                 estimate,
                 retry_failed,
+                concurrency,
             )
             return
         if limit is not None or estimate or retry_failed:
@@ -557,6 +564,7 @@ def bench_run(
                 split=split or loaded.eval.split,
                 config_name=config.stem,
                 results_dir=results_dir,
+                concurrency=concurrency,
                 progress=lambda message: typer.echo(message, err=True),
             )
         )
@@ -573,6 +581,14 @@ def bench_run(
         typer.echo(
             f"{metric:<11} {summary.mean:.4f}  95% CI [{summary.low:.4f}, {summary.high:.4f}]"
         )
+    latency = result.latency_ms
+    shown = (
+        f"retrieval mean {latency['retrieval_mean']:.0f}  p50 {latency['retrieval_p50']:.0f}  "
+        f"p95 {latency['retrieval_p95']:.0f}"
+    )
+    if "rerank_mean" in latency:
+        shown += f"  (rerank mean {latency['rerank_mean']:.0f})"
+    typer.echo(f"latency per question (ms): {shown}")
     typer.echo(f"outputs: {result.outputs_path.as_posix()}")
 
 

@@ -762,3 +762,32 @@ document differ, the implementation plan wins.
   its own earlier answers. The split is of whole conversations, stratified by domain, frozen in
   `eval/splits/mtrag.json`; each corpus has its own index (built once, cached).
 - A benchmark run passes each task's history itself and makes no session store.
+
+### D90. CPU torch by default everywhere; CUDA is an opt-in extra (replaces the install part of D87)
+- **Decision:** torch comes from the PyTorch CPU index on Linux and Windows (PyPI's macOS build is CPU
+  already), so CI downloads the 127 MB CPU wheel on both runners. The `cuda` extra swaps in the CUDA
+  13.2 build on Windows (`2.15.0+cu132`). `embedder.device: auto` and the new `reranker.device: auto`
+  use the GPU wherever torch can see one.
+- uv cannot say "CPU unless the extra is on" with torch also a base dependency (it resolved both
+  indexes on Windows and refused). So the CPU torch is a default dependency group `cpu`, and the
+  extra conflicts with that group. Commands: `uv sync --all-extras --no-extra cuda` (CI, everyone) and
+  `uv sync --all-extras --no-group cpu` (a machine with an NVIDIA GPU). Plain `uv sync --all-extras`
+  now fails with a clear message, because it turns `cuda` on. `uv sync --extra cuda` alone is not
+  enough for the same reason; this is the one place the command differs from what was asked for.
+- Checked on Windows: the CPU sync installs `2.15.0+cpu` (cuda False), the CUDA sync `2.15.0+cu132`
+  (cuda True), and SciFact dense on the GPU still gives nDCG@10 0.7111.
+
+### D91. The cross-encoder reranker (step 4.1)
+- `ragkit/retrieve/rerank.py`: `CrossEncoderReranker` (default `cross-encoder/ms-marco-MiniLM-L-6-v2`)
+  scores (question, passage) pairs in batches of `reranker.batch_size` on a worker thread, behind a
+  lock like the embedder, and returns the same chunks with the model's score and source `rerank`.
+  It reads each chunk's `embed_text` (title, heading path, text), what the embedder read. Equal
+  scores keep their input order. `build_reranker(config.reranker)` is used by the pipeline and the
+  benchmark runner; `reranker.type: fake` is for tests.
+- In the benchmark runner the ranking is of documents, so the reranker gets the best chunk of each of
+  the top `retrieval.candidates` documents (40) and returns them reordered; the ranking is at most
+  40 documents long, so Recall@100 of a B3 row is not comparable with B0 to B2. A run with a
+  reranker has no published number, so `--split all` is refused for it.
+- Latency is recorded per question (mean, median, p95, and the rerank share) and printed by
+  `bench run`; `--concurrency` sets the questions in flight (1 times one question; the default 4
+  makes questions wait for the reranker's lock and inflates the figure about fourfold).

@@ -1,0 +1,6 @@
+# B3 (design 15.3): B2 plus a cross-encoder over the best 40 documents' chunks (one chunk per
+# document, as the ranking is of documents). Recall@100 is not comparable with B0 to B2 here: the
+# reranker only returns what it was given, at most 40 documents.
+extends: b2-hybrid.yaml
+retrieval: { candidates: 40 }
+reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2, batch_size: 32, max_length: 512, device: auto }

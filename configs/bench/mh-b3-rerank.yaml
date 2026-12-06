@@ -1,0 +1,4 @@
+# MultiHop-RAG end to end with B3: mh-b2-hybrid.yaml plus the cross-encoder choosing the 6 context
+# chunks from the 40 candidates.
+extends: mh-b2-hybrid.yaml
+reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2, batch_size: 32, max_length: 512, device: auto }
