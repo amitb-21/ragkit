@@ -105,7 +105,11 @@ class OpenAICompatibleClient(BaseLLMClient):
             ) from error
         except httpx.HTTPError as error:
             self._record(None)
-            raise LLMError(f"request to {self._url} failed: {self._redact(str(error))}") from error
+            detail = self._redact(str(error))
+            kind = type(error).__name__  # some transport errors carry no message at all
+            raise LLMError(
+                f"request to {self._url} failed: {kind}{': ' + detail if detail else ''}"
+            ) from error
         if response.status_code == 429 or response.status_code >= 500:
             after = response.headers.get("retry-after", "")
             seconds = float(after) if after.replace(".", "", 1).isdigit() else None

@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -131,8 +131,11 @@ async def _setup(
     limit: int | None,
     llm: LLMClient | None,
     progress: Progress,
+    only: set[str] | None = None,
 ) -> _Setup:
     items = _selected(adapter, split, limit)
+    if only is not None:
+        items = [item for item in items if item.id in only]
     _, embedder, index, built = await dense_index(adapter, config, progress)
     collection = index.removesuffix(f"@{config.index_version}")
     pipeline = RAGPipeline.from_config(config, llm=llm)
@@ -265,9 +268,35 @@ def _summaries(lines: Sequence[dict[str, Any]]) -> dict[str, MetricSummary]:
     return summaries
 
 
-def _lines(path: Path) -> Iterator[str]:
-    with open(path, encoding="utf-8") as handle:
-        yield from handle
+def _previous(
+    results_dir: Path, run_id: str, config: AppConfig, benchmark: str, split: str
+) -> tuple[RunRecord, list[dict[str, Any]]]:
+    """The recorded run to retry and its output lines, if it is a run that this configuration and
+    split can continue."""
+    rows = results_dir / "runs.jsonl"
+    found = None
+    if rows.is_file():
+        for text in rows.read_text(encoding="utf-8").splitlines():
+            record = RunRecord.model_validate_json(text)
+            if record.run_id == run_id:
+                found = record
+    path = results_dir / run_id / "outputs.jsonl"
+    if found is None or not path.is_file():
+        raise ValueError(f"no run {run_id!r} with outputs in {results_dir.as_posix()}")
+    if found.benchmark != benchmark or found.split != split:
+        raise ValueError(
+            f"run {run_id} is {found.benchmark} on split {found.split}, not {benchmark} on "
+            f"split {split}"
+        )
+    if found.config_hash != config.config_hash():
+        raise ValueError(
+            f"run {run_id} was made with another configuration (hash {found.config_hash[:8]}, "
+            f"this one is {config.config_hash()[:8]}); a retry must use the same one"
+        )
+    lines = [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines()]
+    if not any(line["error"] for line in lines):
+        raise ValueError(f"run {run_id} has no failed questions to retry")
+    return found, lines
 
 
 async def run_end_to_end(
@@ -282,25 +311,39 @@ async def run_end_to_end(
     llm: LLMClient | None = None,
     concurrency: int = 4,
     progress: Progress | None = None,
+    retry_of: str | None = None,
 ) -> E2EResult:
     """Answer the questions of ``split`` (a stable sample of ``limit`` of them, if given) and
-    record the results. A partial run says so in its config name."""
+    record the results. A partial run says so in its config name.
+
+    With ``retry_of`` (a run ID) only that run's failed questions are asked again, with the same
+    configuration, and merged with its answered ones into a new, whole run; the old row stays."""
     say = progress or (lambda message: None)
     _check(config, split)
+    kept: list[dict[str, Any]] = []
+    failed: set[str] | None = None
+    if retry_of is not None:
+        if limit is not None:
+            raise ValueError("a retry repeats a run's own questions; give no limit")
+        before, old = _previous(results_dir, retry_of, config, adapter.name, split)
+        kept = [line for line in old if not line["error"]]
+        failed = {line["id"] for line in old if line["error"]}
+        config_name = before.config_name
+        limit = None
     if split == "all":
         say(
             "warning: split 'all' includes the test questions; use it only as a sanity check "
             "against a published number, never to compare or decide"
         )
     commit = git_commit or git_revision()
-    setup = await _setup(adapter, config, split, limit, llm, say)
-    name = config_name if limit is None else f"{config_name}-limit{limit}"
+    setup = await _setup(adapter, config, split, limit, llm, say, failed)
+    name = config_name if limit is None or retry_of else f"{config_name}-limit{limit}"
     now = datetime.now(UTC)
     run_id, directory = new_run(results_dir, f"{now:%Y%m%dT%H%M%S%f}-{adapter.name}-{name}-{split}")
     outputs_path = directory / "outputs.jsonl"
-    say(f"answering {len(setup.items)} questions")
+    say(f"answering {len(setup.items)} questions" + (f" (retrying {retry_of})" if retry_of else ""))
     gate = asyncio.Semaphore(concurrency)
-    lines: list[dict[str, Any]] = []
+    lines: list[dict[str, Any]] = list(kept)
     try:
         with open(outputs_path, "w", encoding="utf-8", newline="\n") as handle:
 

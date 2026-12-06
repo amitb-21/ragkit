@@ -34,7 +34,8 @@ All five must pass. Never mark a step done with a failing or skipped test.
 - Unit tests never touch the network, paid APIs or real models. Use `FakeEmbedder`, `FakeLLM`
   and recorded HTTP responses. Mark tests that need models or network with
   `@pytest.mark.slow` or `@pytest.mark.network`; they are excluded from the default run.
-- Never call a paid LLM API without asking first, and state the estimated token cost.
+- Paid LLM calls: state the estimated token cost first. If the estimate is under $0.50, go ahead
+  after stating it; above $0.50, wait for the user's explicit OK. Never print or log the key.
 - Core logic in `ragkit/` depends only on `ragkit/ports.py`, never on a concrete adapter.
   Adapters register through `ragkit/registry.py`.
 - Type hints everywhere; `mypy --strict` on `ragkit/` and `eval/`.
@@ -50,6 +51,8 @@ All five must pass. Never mark a step done with a failing or skipped test.
 
 - Python 3.12 via `uv` (newer Python versions may lack wheels for PyTorch and FAISS).
 - `uv sync --all-extras` installs everything; extras: `server`, `faiss`, `pgvector`, `redis`, `eval`, `connectors`.
+- torch is the CUDA 13.2 build on Windows and the CPU build on Linux and macOS (`pyproject.toml`);
+  `embedder.device: auto` uses the GPU when torch sees one.
 - Local LLM for development: Ollama (OpenAI-compatible endpoint at `http://localhost:11434/v1`).
 
 ## Layout

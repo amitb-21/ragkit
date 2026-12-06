@@ -361,6 +361,7 @@ def _bench_end_to_end(
     results_dir: Path,
     limit: int | None,
     estimate: bool,
+    retry_of: str | None = None,
 ) -> None:
     from eval import e2e
     from eval.benchmarks import multihop_rag
@@ -388,6 +389,7 @@ def _bench_end_to_end(
             limit=limit,
             results_dir=results_dir,
             progress=say,
+            retry_of=retry_of,
         )
     )
     record = result.record
@@ -435,6 +437,13 @@ def bench_run(
         bool,
         typer.Option("--estimate", help="Print the most the run could cost; call no LLM."),
     ] = False,
+    retry_failed: Annotated[
+        str | None,
+        typer.Option(
+            "--retry-failed",
+            help="Ask only the failed questions of this run ID again and record a whole run.",
+        ),
+    ] = None,
 ) -> None:
     """Run a benchmark, write per-question outputs and append a results row."""
     from eval import runner
@@ -444,11 +453,20 @@ def bench_run(
         loaded = _config(config)
         if name == multihop_rag.NAME:
             _bench_end_to_end(
-                loaded, config, split or loaded.eval.split, data_dir, results_dir, limit, estimate
+                loaded,
+                config,
+                split or loaded.eval.split,
+                data_dir,
+                results_dir,
+                limit,
+                estimate,
+                retry_failed,
             )
             return
-        if limit is not None or estimate:
-            raise ValueError(f"--limit and --estimate are for end-to-end benchmarks, not {name}")
+        if limit is not None or estimate or retry_failed:
+            raise ValueError(
+                f"--limit, --estimate and --retry-failed are for end-to-end benchmarks, not {name}"
+            )
         adapter = beir.adapter_for(name, data_dir, Path(loaded.eval.splits_dir))
         result = asyncio.run(
             runner.run_benchmark(

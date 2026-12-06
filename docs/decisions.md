@@ -715,3 +715,29 @@ document differ, the implementation plan wins.
   the BEIR retrieval ladder), a short-answer prompt `answer_short_v1` (the scorer compares a word or
   entity), and each chunk's title carries the article's source and date, which comparison and
   temporal questions refer to.
+
+### D86. Failed questions are retried, never dropped
+- **Decision:** `bench run ... --retry-failed RUN_ID` asks again only the questions that run recorded
+  as failed, with the same configuration hash, benchmark and split (anything else is refused), and
+  records a new, whole run (n = the full split) with the old answers kept as they were. The old row
+  stays in `runs.jsonl`; the new one is the result. Cost in the new row is the sum over all lines.
+- The MultiHop-RAG dev run had five failures (two empty-message transport errors, three 60 s
+  timeouts). `gpt-6-luna` latency has a long tail (p99 22 s, maximum 43 s), and a timed-out request
+  is not retried inside the client because the provider may still bill it. All five answered in
+  about 1.3 s on the retry. The default `llm.timeout_s` is now 120 s (the retry itself had to keep
+  60 s, since the timeout is part of the configuration hash).
+- Transport errors now name their exception class, since some carry no message.
+
+### D87. Embeddings on the GPU where there is one
+- **Decision:** `embedder.device` defaults to `auto`: `cuda` if torch can see a GPU, else `cpu`; an
+  explicit value is passed on unchanged. On Windows `uv` takes torch from the PyTorch CUDA 13.2 index
+  (`2.15.0+cu132`, needs a driver with CUDA 13.2 or later); on Linux and macOS it stays on the CPU
+  index, so a fresh Linux clone downloads no CUDA wheels.
+- The device is not part of an index's embedder fingerprint, so existing indexes stay valid and
+  nothing was re-embedded. Checked on 300 SciFact passages: largest difference between CPU and GPU
+  vectors 5.4e-07, smallest cosine 0.99999988, same top-10; a fresh GPU-built SciFact index with the
+  dense config gives nDCG@10 0.7111, MRR@10 0.6807, Recall@10 0.8329 and Recall@100 0.9417, the same
+  four numbers as the CPU row. 300 passages took 3.6 s on the RTX 3050 against 73 s on the CPU.
+- Consequence: the Windows CI runner now downloads the CUDA wheel (2.1 GB, against 127 MB) and runs
+  on its CPU. The configuration hash of every config changed with the device default, so rows made
+  before this change cannot be continued with `--retry-failed`.

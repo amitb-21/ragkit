@@ -190,6 +190,14 @@ async def test_a_timeout_uses_the_configured_limit_and_is_not_retried(api: respx
     assert llm.totals.unpriced_calls == 1
 
 
+async def test_a_transport_error_with_no_message_still_says_what_happened(
+    api: respx.Route,
+) -> None:
+    api.mock(side_effect=httpx.RemoteProtocolError(""))
+    with pytest.raises(LLMError, match=r"failed: RemoteProtocolError"):
+        await client().complete(ASK, max_tokens=8)
+
+
 async def test_a_failed_connection_is_retried(api: respx.Route) -> None:
     api.mock(side_effect=[httpx.ConnectError("refused"), ok()])
     assert (await client().complete(ASK, max_tokens=8)).text

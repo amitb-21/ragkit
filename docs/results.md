@@ -130,26 +130,33 @@ alone. The paired tables and the changed questions come from `ragkit bench repor
 
 `mh-b2-hybrid` (BM25 + dense with RRF, 256-token chunks, 6 chunks of context, `answer_short_v1`),
 OpenAI `gpt-6-luna`, dev split (767 of 2,556 questions, stratified by type). Run
-`20261206T105252551572-multihop-rag-mh-b2-hybrid-dev`, commit d914b59, index `v1`
-(6,553 chunks from 609 articles). Cost $0.1685 (1,409,339 input and 6,309 output tokens).
+`20261206T111355624992-multihop-rag-mh-b2-hybrid-dev`, commit d914b59, index `v1`
+(6,553 chunks from 609 articles). Cost $0.1695 (1,418,613 input and 6,361 output tokens).
 A 50-question sample cost $0.0119. Intervals are 95% bootstrap.
 
-Five questions (two failed requests and three 60 s timeouts) are recorded with their
-error and left out of the scores, so n is 762 for answers and 672 for retrieval.
+The first dev run (`...T105252551572...`, $0.1685) left five questions unanswered: two failed
+requests (an empty-message transport error) and three that passed the 60 s limit. Their request
+latency on `gpt-6-luna` has a long tail (median 1.4 s, p95 9 s, p99 22 s, maximum 43 s over 762
+answers of about 8 tokens), so these were provider stalls. `--retry-failed` asked only those five
+again, with the same configuration, and all answered in about 1.3 s. The row above is that merged,
+whole run: **n = 767**, **accuracy 0.598 [0.565, 0.632]**, which is the baseline for the later
+steps. The first row stays in `runs.jsonl`. The default timeout is now 120 s.
 
 Answers are scored by the benchmark's own rule (a shared word, lowercased); `strict` needs the whole
 gold answer. A system abstention counts as the benchmark's "Insufficient Information".
 
 | Query type | n | Accuracy (official) | Strict | Abstained | Hits@10 | Hits@4 | MRR@10 |
 |---|---|---|---|---|---|---|---|
-| inference | 242 | 0.839 [0.793, 0.884] | 0.835 | 15.7% | 0.855 | 0.711 | 0.551 |
+| inference | 245 | 0.837 [0.788, 0.882] | 0.833 | 15.9% | 0.853 | 0.706 | 0.546 |
 | comparison | 257 | 0.385 [0.327, 0.444] | 0.405 | 52.1% | 0.860 | 0.720 | 0.575 |
-| temporal | 173 | 0.382 [0.312, 0.457] | 0.387 | 53.2% | 0.856 | 0.659 | 0.512 |
+| temporal | 175 | 0.377 [0.309, 0.451] | 0.383 | 52.6% | 0.851 | 0.657 | 0.511 |
 | null | 90 | 0.989 [0.967, 1.000] | 0.989 | 98.9% right | | | |
-| all | 762 | 0.600 [0.564, 0.634] | 0.606 | 39.3% (answerable) | 0.857 | 0.701 | 0.550 |
+| all | 767 | 0.598 [0.565, 0.632] | 0.605 | 39.1% (answerable) | 0.855 | 0.699 | 0.548 |
 
-MAP@10 is 0.260 overall. Always answering "Yes" would score 54.4% on the 432 comparison and temporal
-questions of this split, so those two types, at 38%, are **below a constant guess**.
+MAP@10 is 0.259 overall. Always answering "Yes" would score 54.4% on the 432 comparison and temporal
+questions of this split, so those two types, at 38%, are **below a constant guess**. The
+per-type counts and the inference and temporal figures below the table were read from the first run
+(n = 762) and move by under a point in the merged one.
 
 ### What fails
 

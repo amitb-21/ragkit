@@ -232,6 +232,51 @@ async def test_a_failed_question_is_recorded_and_left_out_of_the_scores(
     assert result.record.n_questions == 14 and result.record.metrics["accuracy"].n == 13
 
 
+async def test_a_retry_runs_only_the_failed_questions_and_merges_them_into_a_whole_run(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    config = make_config(tmp_path)
+    llm = Oracle(adapter, cost=0.001)
+    broken = next(i.question for i in adapter.items("all") if i.tags == ("temporal_query",))
+    llm.fail[broken] = LLMError("timed out after 60 s")
+    first = await run(adapter, config, llm, tmp_path)
+    assert first.errors == 1
+    healthy = Oracle(adapter, cost=0.001)
+    again = await run(adapter, config, healthy, tmp_path, retry_of=first.record.run_id)
+    assert healthy.calls == 1  # only the failed question was asked again
+    assert again.errors == 0 and again.record.run_id != first.record.run_id
+    record = again.record
+    assert (record.n_questions, record.config_name, record.split) == (14, "mh", "all")
+    assert record.metrics["accuracy"].n == 14 and record.config_hash == first.record.config_hash
+    assert record.cost_usd == pytest.approx(first.record.cost_usd + 0.001)
+    lines = outputs(again)
+    assert len(lines) == 14 and not any(line["error"] for line in lines)
+    assert next(line for line in lines if line["question"] == broken)["answer"]
+    rows = (tmp_path / "results" / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 2  # the first row stays as it was: the history is not rewritten
+
+
+async def test_a_retry_needs_a_run_with_failures_made_with_the_same_configuration(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    config = make_config(tmp_path)
+    clean = await run(adapter, config, Oracle(adapter), tmp_path)
+    with pytest.raises(ValueError, match="no failed questions"):
+        await run(adapter, config, Oracle(adapter), tmp_path, retry_of=clean.record.run_id)
+    with pytest.raises(ValueError, match="no run"):
+        await run(adapter, config, Oracle(adapter), tmp_path, retry_of="nope")
+    llm = Oracle(adapter)
+    llm.fail = {i.question: LLMError("down") for i in adapter.items("all")}
+    failed = await run(adapter, config, llm, tmp_path)
+    other = make_config(tmp_path, "generation: { max_answer_tokens: 7 }" + chr(10))
+    with pytest.raises(ValueError, match="configuration"):
+        await run(adapter, other, Oracle(adapter), tmp_path, retry_of=failed.record.run_id)
+    with pytest.raises(ValueError, match="split"):
+        await run(
+            adapter, config, Oracle(adapter), tmp_path, split="dev", retry_of=failed.record.run_id
+        )
+
+
 @pytest.mark.parametrize("status", [400, 401, 403, 404])
 async def test_a_refusal_that_would_repeat_stops_the_run_and_leaves_no_row(
     adapter: MultiHopRagAdapter, tmp_path: Path, status: int
@@ -323,6 +368,11 @@ def test_the_estimate_flag_prints_the_cost_and_makes_no_request(
     assert done.exit_code == 0, done.output
     assert "5 questions" in done.output and "estimated" in done.output.lower()
     assert not (tmp_path / "results").exists()  # an estimate records nothing
+
+
+def test_the_retry_flag_is_offered_by_the_command(tmp_path: Path, prepared: dict[str, str]) -> None:
+    done = bench_run(tmp_path, prepared, "--retry-failed", "no-such-run")
+    assert done.exit_code == 1 and "no run" in done.output
 
 
 def test_the_run_command_prints_per_type_accuracy_and_retrieval(
