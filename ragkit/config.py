@@ -540,3 +540,11 @@ def load_config(path: str | Path | None = None, *, env_file: str | Path | None =
         return AppConfig(**data)
     except ValidationError as exc:
         raise _format_validation_error(source, exc) from exc
+
+
+def load_runtime_config(path: str | Path | None = None) -> AppConfig:
+    """The configuration of a running command or service: the YAML at ``path``, the ``RAG__``
+    entries of ``.env`` in the working directory (or of the file ``RAGKIT_ENV_FILE`` names; empty
+    for none) and the environment."""
+    env_file = os.environ.get("RAGKIT_ENV_FILE", ".env")
+    return load_config(path, env_file=env_file or None)

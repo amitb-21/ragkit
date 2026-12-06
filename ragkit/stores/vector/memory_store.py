@@ -44,6 +44,7 @@ class MemoryVectorStore:
             self._dir / "index-meta.sqlite" if self._dir else ":memory:"
         )
         self._vectors: dict[str, dict[int, np.ndarray]] = {}
+        self._dirty: set[str] = set()
         self._lock = threading.RLock()
         if self._dir is not None:
             self._load()
@@ -52,8 +53,9 @@ class MemoryVectorStore:
 
     # --- persistence ----------------------------------------------------------------------
 
-    def _load(self) -> None:
+    def _read(self) -> dict[str, dict[int, np.ndarray]]:
         assert self._dir is not None
+        loaded: dict[str, dict[int, np.ndarray]] = {}
         path = self._dir / _FILE
         if path.is_file():
             with np.load(path, allow_pickle=False) as data:
@@ -62,9 +64,13 @@ class MemoryVectorStore:
                         stem = key[len("ids__") :]
                         ids = data[key]
                         matrix = data[f"vec__{stem}"]
-                        self._vectors[index_from_stem(stem)] = {
+                        loaded[index_from_stem(stem)] = {
                             int(i): row for i, row in zip(ids, matrix, strict=True)
                         }
+        return loaded
+
+    def _load(self) -> None:
+        self._vectors.update(self._read())
 
     def _recover(self) -> None:
         """Keep rows and vectors in step after a crash: drop whichever has no partner."""
@@ -78,24 +84,43 @@ class MemoryVectorStore:
                 del rows[orphan]
 
     async def save(self) -> None:
-        if self._dir is None:
-            return
         with self._lock:
-            arrays: dict[str, np.ndarray] = {}
-            for name, rows in self._vectors.items():
-                ids = np.array(sorted(rows), dtype=np.int64)
-                dim = next(iter(rows.values())).shape[0] if rows else 0
-                matrix = (
-                    np.stack([rows[int(i)] for i in ids])
-                    if len(ids)
-                    else np.zeros((0, dim), dtype=np.float32)
-                )
-                arrays[f"ids__{file_stem(name)}"] = ids
-                arrays[f"vec__{file_stem(name)}"] = matrix
-            temp = self._dir / (_FILE + ".tmp")
-            with open(temp, "wb") as handle:
-                np.savez(handle, **arrays)  # type: ignore[arg-type]
-            replace_file(temp, self._dir / _FILE)
+            if self._dir is not None:
+                self._write()
+            for name in sorted(self._dirty):
+                self._meta.bump_generation(name)
+            self._dirty.clear()
+
+    async def generation(self, index: str) -> int:
+        return self._meta.generation(index)
+
+    async def refresh(self, index: str) -> None:
+        if self._dir is None:
+            return  # the only process that can change it is this one
+        fresh = self._read().get(index)  # built before the swap
+        with self._lock:
+            if fresh is None:
+                self._vectors.pop(index, None)
+            else:
+                self._vectors[index] = fresh
+
+    def _write(self) -> None:
+        assert self._dir is not None
+        arrays: dict[str, np.ndarray] = {}
+        for name, rows in self._vectors.items():
+            ids = np.array(sorted(rows), dtype=np.int64)
+            dim = next(iter(rows.values())).shape[0] if rows else 0
+            matrix = (
+                np.stack([rows[int(i)] for i in ids])
+                if len(ids)
+                else np.zeros((0, dim), dtype=np.float32)
+            )
+            arrays[f"ids__{file_stem(name)}"] = ids
+            arrays[f"vec__{file_stem(name)}"] = matrix
+        temp = self._dir / (_FILE + ".tmp")
+        with open(temp, "wb") as handle:
+            np.savez(handle, **arrays)  # type: ignore[arg-type]
+        replace_file(temp, self._dir / _FILE)
 
     # --- the port -------------------------------------------------------------------------
 
@@ -122,6 +147,7 @@ class MemoryVectorStore:
             self._meta.bind(index, embedder)
             old_ids, new_ids = self._chunks.replace_chunks(index, chunks)
             rows = self._vectors.setdefault(index, {})
+            self._dirty.add(index)
             for old in old_ids:
                 rows.pop(old, None)
             for new_id, row in zip(new_ids, matrix, strict=True):
@@ -130,8 +156,11 @@ class MemoryVectorStore:
     async def delete_doc(self, index: str, doc_id: str) -> None:
         with self._lock:
             rows = self._vectors.get(index, {})
-            for removed in self._chunks.delete_doc(index, doc_id):
+            removed_ids = self._chunks.delete_doc(index, doc_id)
+            for removed in removed_ids:
                 rows.pop(removed, None)
+            if removed_ids:
+                self._dirty.add(index)
 
     async def search(
         self, index: str, vector: np.ndarray, k: int, flt: Filter | None = None

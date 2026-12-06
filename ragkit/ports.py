@@ -87,6 +87,14 @@ class VectorStore(Protocol):
 
     async def save(self) -> None: ...  # persist pending changes (a no-op for databases)
 
+    # Counts the saves that changed the index (0 before the first), as the writer's process and
+    # every other process see it. A long-running reader compares it with the value it loaded.
+    async def generation(self, index: str) -> int: ...
+
+    # Re-read the saved state of the index, which another process may have changed, and swap it in
+    # in one step. A no-op for stores that are always current (databases).
+    async def refresh(self, index: str) -> None: ...
+
     # Every chunk of the index, oldest first (used to rebuild an in-memory keyword index).
     async def list_chunks(self, index: str) -> list[Chunk]: ...
 

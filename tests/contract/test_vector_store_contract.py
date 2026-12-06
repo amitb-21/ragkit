@@ -574,3 +574,72 @@ async def test_a_writer_opening_after_a_crash_drops_what_was_never_saved(
     writer = open_store(recover=True)
     assert await writer.list_chunks(INDEX) == chunks[:5]
     assert await writer.list_chunks("never-saved@v1") == []
+
+
+# --- index generations and refresh (design 17: how a running server sees new documents) ----------
+
+
+async def test_the_generation_counts_saved_changes_per_index(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    store = open_store()
+    other = "other@v1"
+    assert await store.generation(INDEX) == 0
+    await store.upsert(INDEX, make_chunks(3), unit_vectors(3), embedder=FP)
+    assert await store.generation(INDEX) == 0  # nothing is committed before save()
+    await store.save()
+    assert await store.generation(INDEX) == 1
+    await store.save()
+    assert await store.generation(INDEX) == 1  # nothing changed
+    await store.delete_doc(INDEX, "c-doc0")
+    await store.save()
+    assert await store.generation(INDEX) == 2
+    await store.delete_doc(INDEX, "no-such-doc")
+    await store.save()
+    assert await store.generation(INDEX) == 2
+    assert await store.generation(other) == 0
+
+
+async def test_another_process_sees_the_generation_after_the_save(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    writer, reader = open_store(), open_store()
+    await writer.upsert(INDEX, make_chunks(3), unit_vectors(3), embedder=FP)
+    assert await reader.generation(INDEX) == 0
+    await writer.save()
+    assert await reader.generation(INDEX) == 1
+    await open_store().save()  # a store that changed nothing does not move it
+    assert await reader.generation(INDEX) == 1
+
+
+async def test_refresh_shows_a_reader_what_the_writer_saved(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    writer = open_store()
+    first, vectors = make_chunks(3, "a"), unit_vectors(3, seed=1)
+    await writer.upsert(INDEX, first, vectors, embedder=FP)
+    await writer.save()
+    reader = open_store()
+    query = unit_vectors(1, seed=9)[0]
+    assert len(await reader.search(INDEX, query, 10)) == 3
+
+    more = make_chunks(3, "b")
+    await writer.upsert(INDEX, more, unit_vectors(3, seed=2), embedder=FP)
+    await writer.delete_doc(INDEX, "a-doc0")
+    await writer.save()
+    await reader.refresh(INDEX)
+    found = {r.chunk.chunk_id for r in await reader.search(INDEX, query, 10)}
+    assert found == {"b0", "b1", "b2"}
+
+
+async def test_refresh_finds_an_index_created_after_the_reader_opened(
+    open_store: Callable[[], VectorStore],
+) -> None:
+    reader = open_store()
+    assert await reader.search(INDEX, unit_vectors(1)[0], 5) == []
+    writer = open_store()
+    await writer.upsert(INDEX, make_chunks(3), unit_vectors(3), embedder=FP)
+    await writer.save()
+    await reader.refresh(INDEX)
+    assert len(await reader.search(INDEX, unit_vectors(1)[0], 5)) == 3
+    await reader.refresh("never-built@v1")  # nothing to load, and no error

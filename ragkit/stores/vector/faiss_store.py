@@ -7,6 +7,9 @@ git-ignored): ``<index>.faiss`` files, ``metadata.sqlite`` and ``index-meta.sqli
 Filters are applied inside the search (an ID selector), so a selective filter still returns ``k``
 results when they exist. ``save()`` writes the FAISS files; chunk rows are committed at once.
 
+``generation(index)`` counts the saves that changed an index; a long-running reader compares it with
+the one it loaded and calls ``refresh(index)`` when it moved.
+
 Only the writer, the ingesting process, opens the store with ``recover=True``, which drops whatever
 a crashed ingest left without its partner (rerun ingestion to repair). Every other process opens it
 without deleting anything: what looks orphaned may be the unsaved work of a running ingest. There
@@ -89,7 +92,22 @@ class FaissVectorStore:
                 temp = target.with_suffix(".faiss.tmp")
                 faiss.write_index(self._indexes[name], str(temp))
                 replace_file(temp, target)
+                self._meta.bump_generation(
+                    name
+                )  # after the file: a reader that sees it can load it
             self._dirty.clear()
+
+    async def generation(self, index: str) -> int:
+        return self._meta.generation(index)
+
+    async def refresh(self, index: str) -> None:
+        file = self._file(index)
+        fresh = faiss.read_index(str(file)) if file.is_file() else None  # built before the swap
+        with self._lock:
+            if fresh is None:
+                self._indexes.pop(index, None)
+            else:
+                self._indexes[index] = fresh
 
     # --- the port -------------------------------------------------------------------------
 

@@ -657,3 +657,32 @@ document differ, the implementation plan wins.
   export is step 6.3.
 - Ingesting a file by name and then its folder stores two copies under different document IDs
   (`handbook.md`, `folder/handbook.md`); incremental ingestion with a manifest is step 5.1.
+
+## 2026-12-06 (Step 3.4)
+
+### D82. Index generations and reload
+- **Decision:** `VectorStore` gains `generation(index)` and `refresh(index)`. The generation is a
+  counter in `index-meta.sqlite` that `save()` raises for every index it changed (after the vector
+  file is in place), so the writer's process and every reader see it. Saves that change nothing and
+  deletes of unknown documents do not move it, and it never goes back, even if an index is rebuilt.
+  `refresh` re-reads the saved index into a new object and swaps it in; for the in-process memory
+  store it does nothing.
+- `CollectionRetriever` compares the generation before every question (one SQLite read). When it
+  moved, one question at a time rebuilds the collection (vectors, BM25 from the stored chunks) and
+  swaps the result in; others wait for it, never see a half-built index, and a failed rebuild keeps
+  the old state and is retried by the next question. The generation is read before the rebuild, so
+  a save that lands during it triggers another reload. The embedder is not rebuilt, and
+  collections with the same embedder settings share one loaded model.
+- Not solved: the BM25 rebuild runs on the event loop, so a very large collection pauses the
+  server while it reloads; moving it to a thread or building it incrementally is a later step.
+
+### D83. The HTTP service
+- **Decision:** `ragkit.api.server:app` reads `RAGKIT_CONFIG` (YAML), `.env` and the environment.
+  `/healthz` is alive; `/readyz` is 503 `loading` until the default collection and its embedder are
+  loaded (a first test embedding runs), `failed` with the cause if that raises; `/v1/*` return 503
+  until then. A collection that is not the default loads at its first question.
+- Requests reject unknown fields (so no `principal_groups` until step 7.1), blank or over-long
+  questions, and collection names with `@`, `/` or over 64 characters, since `docs@v2` would name
+  another version of the index. `k` is 1 to 200. `stream: true` answers 501 until step 6.1.
+- An LLM failure is a 502 whose body does not repeat the provider's message (it is logged).
+- Search answers with the chunks and scores as the pipeline's retriever returns them.

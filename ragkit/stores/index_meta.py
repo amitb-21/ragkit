@@ -33,7 +33,31 @@ class IndexMetaStore:
                 "CREATE TABLE IF NOT EXISTS index_meta ("
                 "index_name TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)"
             )
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS generations ("
+                "index_name TEXT PRIMARY KEY, generation INTEGER NOT NULL)"
+            )
             self._db.commit()
+
+    def generation(self, index: str) -> int:
+        """How many saves have changed the index; 0 if none has."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT generation FROM generations WHERE index_name = ?", (index,)
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def bump_generation(self, index: str) -> int:
+        """Record a committed change. The count never goes back, not even when the index is
+        deleted and rebuilt, so a reader always notices."""
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO generations (index_name, generation) VALUES (?, 1) "
+                "ON CONFLICT(index_name) DO UPDATE SET generation = generation + 1",
+                (index,),
+            )
+            self._db.commit()
+        return self.generation(index)
 
     def get(self, index: str) -> EmbedderFingerprint | None:
         with self._lock:

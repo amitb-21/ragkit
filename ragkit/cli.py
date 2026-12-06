@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import sys
 import time
 from enum import StrEnum
@@ -14,7 +13,7 @@ from typing import Annotated
 import typer
 
 from ragkit import registry
-from ragkit.config import AppConfig, load_config
+from ragkit.config import AppConfig, load_runtime_config
 from ragkit.embed.factory import build_embedder
 from ragkit.generate.llm.base import BaseLLMClient, MeteredCompletion, Usage
 from ragkit.generate.llm.factory import build_llm
@@ -39,8 +38,7 @@ app = typer.Typer(
 def _config(path: str | Path | None = None) -> AppConfig:
     """The configuration for a command: YAML, ``.env`` in the working directory (or the file
     ``RAGKIT_ENV_FILE`` names; empty for none) and the environment."""
-    env_file = os.environ.get("RAGKIT_ENV_FILE", ".env")
-    return load_config(path, env_file=env_file or None)
+    return load_runtime_config(path)
 
 
 @app.callback()
