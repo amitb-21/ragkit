@@ -183,37 +183,49 @@ for multi-hop questions; a prompt that allows a best-effort Yes/No when some sou
 ## MTRAG, multi-turn (step 3.6)
 
 Config `mtrag-b2-hybrid` (BM25 + dense fused with RRF, no reranker, 5 passages of context,
-`gpt-6-luna`), all four corpora (clapnq, cloud, fiqa, govt; 366k passages), `dev` split of 33
-whole conversations, **`--limit 30` tasks** (25 later turns, 5 first turns; 5 of the 30 are
-unanswerable). `mtrag-b2-hybrid-norewrite` is the same with `conversation.enabled: false`: a
-follow-up is retrieved as typed, though the answer prompt still sees the two earlier turns. History
-is the benchmark's reference turns, not our own earlier answers. Commit `aacb2f7` plus step 3.6.
-Paired by task (`ragkit bench compare`), difference is rewriting minus no rewriting.
+`gpt-6-luna`), all four corpora (clapnq, cloud, fiqa, govt; 366k passages), the **full `dev` split**:
+33 whole conversations, 251 tasks (29 first turns, 222 later turns; 15 unanswerable).
+`mtrag-b2-hybrid-norewrite` is the same with `conversation.enabled: false`: a follow-up is retrieved
+as typed, though the answer prompt still sees the two earlier turns. History is the benchmark's
+reference turns, not our own earlier answers. Rows: no rewriting `20261206T132828181068`, rewriting
+`20261206T142145434347` (the first run `...133154548557` had 1 failed question, re-run with
+`--retry-failed`). Differences are paired by task (`ragkit bench compare`), rewriting minus none.
 
 | Metric | Turns | No rewriting | Rewriting | Difference, 95% CI | n |
 |---|---|---|---|---|---|
-| Recall@5 (passages) | first | 0.500 | 0.500 | +0.000 | 4 |
-| Recall@5 (passages) | **later** | **0.210** | **0.407** | **+0.197 [+0.097, +0.303]** | 25 |
-| nDCG@5 | later | 0.217 | 0.412 | +0.195 [+0.077, +0.317] | 25 |
-| Answer ROUGE-L | later | 0.121 | 0.232 | +0.111 [+0.060, +0.171] | 25 |
-| Answer token recall | later | 0.131 | 0.235 | | 25 |
-| False abstention | later | 0.320 | 0.040 | -0.280 [-0.480, -0.080] | 25 |
+| Recall@5 (passages) | first | 0.595 | 0.595 | +0.000 | 28 |
+| Recall@5 (passages) | **later** | **0.282** | **0.334** | **+0.051 [+0.003, +0.100]** | 205 |
+| nDCG@5 | first | 0.532 | 0.532 | +0.000 | 28 |
+| nDCG@5 | later | 0.261 | 0.317 | +0.055 [+0.013, +0.097] | 205 |
+| Answer ROUGE-L | first | 0.225 | 0.210 | -0.015 [-0.041, +0.001] | 29 |
+| Answer ROUGE-L | later | 0.154 | 0.190 | +0.036 [+0.018, +0.054] | 207 |
+| Answer token recall | later | 0.148 | 0.184 | +0.036 [+0.018, +0.054] | 207 |
+| False abstention | first | 0.172 | 0.207 | +0.034 [0.000, +0.103] | 29 |
+| False abstention | later | 0.324 | 0.184 | -0.140 [-0.203, -0.077] | 207 |
+| Abstains on unanswerable | all | 0.800 | 0.600 | -0.200 [-0.533, +0.133] | 15 |
 
-Later-turn gap: without rewriting a follow-up retrieves at 0.21 Recall@5, **less than half** the
-0.50 of a first turn; with rewriting 0.41 (first turns have only 4 tasks with evidence, so their
-0.50 has a very wide interval, [0.13, 0.88]). Rewriting closes about two thirds of the gap here.
-It costs one extra short call per follow-up: $0.0072 for the rewriting run against $0.0061 without
-(30 tasks, 61k against 45k input tokens). Unanswerable tasks: both runs abstain on all 5.
+**The later-turn gap.** Without rewriting a follow-up retrieves at 0.282 Recall@5 against 0.595 for
+a first turn (a gap of 0.31). Rewriting lifts later turns by 0.05 and leaves **about 84% of the gap**
+(0.334 against 0.595). The Recall@5 gain is only just significant (interval from +0.003); the gains
+in nDCG@5, ROUGE-L and false abstention are clearer. First turns are untouched by construction
+(the rewriter is skipped when there is no history). Rewriting costs one extra short call per
+follow-up: $0.0554 against $0.0479 for 251 tasks (506k against 386k input tokens).
+
+**Two things to note.** (1) A first small run (`--limit 30`, 25 later turns) showed a gain of +0.20
+in later-turn Recall@5. On the full split it is +0.05: the 30-task sample overstated it, which is
+why a limit run is a smoke test only. (2) Rewriting made the system answer unanswerable questions
+more often (abstains on 9 of 15 against 12 of 15). The interval contains zero with n = 15, but the
+direction fits the failure below: a rewrite that adds a detail makes the question look answerable.
 
 Scoring is the benchmark's algorithmic part only (token recall, ROUGE-L from the official code,
-without citation marks), plus Recall@5 and nDCG@5 over passages. No BERTScore or judge metrics.
-**n = 30 is a smoke run, not a result**; the intervals are wide and by-domain or by-answerability
-cells have 1 to 13 tasks. The full dev split (and test, once) is for a later step.
+without citation marks), plus Recall@5 and nDCG@5 over passages; no BERTScore or judge metrics.
+Unanswerable tasks are scored by abstaining, not by text overlap.
 
-Read by hand (rewritten question, then answer): "Vitamin C research" became "history of vitamin C
-research involving guinea pigs" (right, recall 1.0); "What about HIV pandemic?" became "Did the HIV
-pandemic kill many people?" (right); "What items should I keep?" gained "in the sheltered rooms
-designated for use" (right). Failure: "how can I protect myself if I am the whistleblower" became
-"...at the Office of the New York State Attorney General press conference", which pulled an
-irrelevant detail out of the history into the query (Recall@5 0.5). Rewriting also leaves 5 first
-turns alone; 40% of first turns are still falsely abstained, in both runs.
+Read by hand (30-task run, rewritten question then answer): "Vitamin C research" became "history of
+vitamin C research involving guinea pigs" (right, recall 1.0); "What about HIV pandemic?" became
+"Did the HIV pandemic kill many people?" (right); "What items should I keep?" gained "in the
+sheltered rooms designated for use" (right). Failure: "how can I protect myself if I am the
+whistleblower" became "...at the Office of the New York State Attorney General press conference",
+pulling an irrelevant detail out of the history into the query. Even with rewriting, 33% of later
+turns have no evidence in the top 5; retrieval quality, not rewriting, is now the limit, which is
+what the reranker, diversity and query decomposition of the next steps address.
