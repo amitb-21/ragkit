@@ -630,3 +630,30 @@ document differ, the implementation plan wins.
   provided sources is reported as invalid. A reply counts as `NOT_FOUND` when it begins with that
   word (quoted, bold or followed by an explanation after punctuation or on a later line); a sentence
   such as "NOT_FOUND is returned when ..." is an answer.
+
+## 2026-12-06 (Step 3.3)
+
+### D80. The pipeline and the stages not built yet
+- **Decision:** `RAGPipeline` runs retrieve, rerank (optional), generate, parse citations, verify
+  (optional). The reranker and verifier are slots for steps 4.1 and 4.3. `reranker.type` now
+  defaults to `none` (design 7 shows `cross-encoder`): a config must not name a stage that does not
+  run, because the config hash would then describe something else. `cross-encoder` is refused as an
+  unknown reranker until step 4.1, which switches the default back. `query_transform` is refused
+  the same way. The abstention threshold needs reranker scores, so it comes with step 4.2; for now
+  the pipeline abstains when nothing is retrieved or the model replies `NOT_FOUND`.
+- Abstentions answer `Not found in the documents.`; the model's `NOT_FOUND` still reports its tokens.
+- A reply that is empty is an error, not an answer. A reply cut off at the token limit is answered
+  and marked `usage.truncated`. Citations of sources that were not given are left out of
+  `citations` and counted in `usage.invalid_citations`. `usage.cost_usd` is absent when unknown.
+
+### D81. Retrieval from configuration and tracing
+- **Decision:** `CollectionRetriever` serves any collection of one configuration: the retriever
+  (dense, bm25 or hybrid, as `retrieval.sources` says) and its embedder are built at the
+  collection's first question, and BM25 is rebuilt in memory from the stored chunks. A collection
+  with no chunks gives no results without loading a model. Documents ingested later are seen by a
+  new process, not a running one.
+- `Tracer.trace()` returns one `Trace` per question (timings in ms per stage, trace ID), so
+  concurrent questions never mix. The design's shared `tracer.summary()` would. OpenTelemetry
+  export is step 6.3.
+- Ingesting a file by name and then its folder stores two copies under different document IDs
+  (`handbook.md`, `folder/handbook.md`); incremental ingestion with a manifest is step 5.1.

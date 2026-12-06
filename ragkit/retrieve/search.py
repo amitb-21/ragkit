@@ -1,8 +1,8 @@
-"""Single-source search over a built index. Hybrid retrieval comes in step 2.4."""
+"""Single-source search over a built index (hybrid retrieval is in ``hybrid.py``)."""
 
 from __future__ import annotations
 
-from ragkit.models import Filter, ScoredChunk
+from ragkit.models import Filter, Query, ScoredChunk
 from ragkit.ports import Embedder, KeywordIndex, VectorStore
 
 
@@ -25,3 +25,26 @@ async def dense_search(
     """Embed the question and search by vector, refusing an index built with another embedder."""
     await store.check_embedder(index, embedder.fingerprint)
     return await store.search(index, await embedder.embed_query(text), k, flt)
+
+
+class DenseRetriever:
+    """Vector search alone; ``query.collection`` names the index."""
+
+    def __init__(self, embedder: Embedder, vectors: VectorStore) -> None:
+        self.embedder = embedder
+        self.vectors = vectors
+
+    async def retrieve(self, query: Query, k: int) -> list[ScoredChunk]:
+        return await dense_search(
+            self.vectors, self.embedder, query.collection, query.text, k, query.filter
+        )
+
+
+class KeywordRetriever:
+    """Keyword search alone; ``query.collection`` names the index."""
+
+    def __init__(self, keywords: KeywordIndex) -> None:
+        self.keywords = keywords
+
+    async def retrieve(self, query: Query, k: int) -> list[ScoredChunk]:
+        return await self.keywords.search(query.collection, query.text, k, query.filter)

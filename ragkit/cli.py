@@ -22,7 +22,8 @@ from ragkit.generate.llm.openai_compat import OpenAICompatibleClient
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.loaders import load_path
 from ragkit.ingest.pipeline import IngestPipeline, discover_files, read_documents
-from ragkit.models import Chunk, Completion, Document, Message, ScoredChunk
+from ragkit.models import Answer, Chunk, Completion, Document, Message, Query, ScoredChunk
+from ragkit.pipeline import RAGPipeline
 from ragkit.ports import Chunker, LLMClient, Loader
 from ragkit.retrieve.search import dense_search, rebuild_keyword_index
 from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
@@ -238,6 +239,58 @@ def search(
         typer.echo(f"no results in {loaded.index_name(name)} (has it been ingested?)")
     for rank, result in enumerate(results, start=1):
         _print_result(rank, result)
+
+
+async def _ask(config: AppConfig, query: Query) -> Answer:
+    pipeline = RAGPipeline.from_config(config)
+    try:
+        return await pipeline.answer(query)
+    finally:
+        await pipeline.aclose()
+
+
+def _print_answer(answer: Answer) -> None:
+    typer.echo(answer.text)
+    if answer.citations:
+        typer.echo("")
+    for cited in answer.citations:
+        where = " > ".join(part for part in (cited.title, cited.section) if part)
+        typer.echo(f"[{cited.n}] {where}  [{cited.doc_id} chars {cited.start}-{cited.end}]")
+    typer.echo("")
+    typer.echo(f"status: {answer.status}   trace: {answer.trace_id[:12]}")
+    timings = ", ".join(f"{name} {ms:.0f}" for name, ms in answer.timings_ms.items())
+    typer.echo(f"timings (ms): {timings}")
+    if "input_tokens" not in answer.usage:
+        typer.echo("tokens: none (no LLM call)")
+        return
+    cost = answer.usage.get("cost_usd")
+    typer.echo(
+        f"tokens: input {answer.usage['input_tokens']:.0f}, "
+        f"output {answer.usage['output_tokens']:.0f}   "
+        f"cost: {'unknown' if cost is None else f'${cost:.6f}'}"
+    )
+
+
+@app.command()
+def ask(
+    question: Annotated[str, typer.Argument(help="The question to answer.")],
+    collection: CollectionOption = None,
+    config: ConfigOption = None,
+) -> None:
+    """Answer a question from a collection, with citations (calls the configured LLM)."""
+    try:
+        loaded = _config(config)
+        name = collection or loaded.collection
+        answer = asyncio.run(_ask(loaded, Query(question, name)))
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _print_answer(answer)
+    if "generate" not in answer.timings_ms:
+        typer.echo(
+            f"nothing was retrieved from {loaded.index_name(name)} (has it been ingested?)",
+            err=True,
+        )
 
 
 bench = typer.Typer(no_args_is_help=True, help="Public benchmarks.")

@@ -213,7 +213,7 @@ class FusionConfig(_Section):
 
 
 class RerankerConfig(_Section):
-    type: str = "cross-encoder"
+    type: str = "none"  # none | cross-encoder (step 4.1)
     model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
 
