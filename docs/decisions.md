@@ -791,3 +791,26 @@ document differ, the implementation plan wins.
 - Latency is recorded per question (mean, median, p95, and the rerank share) and printed by
   `bench run`; `--concurrency` sets the questions in flight (1 times one question; the default 4
   makes questions wait for the reranker's lock and inflates the figure about fourfold).
+
+### D92. Step 4.1b: the reranker diagnosis, the per-document cap, logged context
+- **Bug check passed.** The BEIR paper's BM25+CE row for SciFact is 0.688; ours, on the same recipe, is
+  0.694. The runner allows `--split all` for a reranker only for that one config (BM25 alone,
+  `retrieval.candidates: 100`); any other reranked config is still refused.
+- `reranker.dtype: float16` (GPU only; refused on CPU) loads the model in half precision. v2-m3 (568M
+  parameters) fits the 4 GB laptop GPU with `batch_size: 8`; rerank time is 1.3-1.7 s for 40
+  passages.
+- `generation.max_chunks_per_doc` (default none): when set, the prompt builder passes over a document's
+  chunks beyond that many, and the pipeline asks the reranker for its whole ranking so the cap has
+  chunks to choose from. The ranking and the retrieval metrics are unchanged. It is a context
+  assembly setting, so it is in the config hash.
+- Every end-to-end run now writes `context` (n, doc_id, chunk_id of the chunks the model was shown) to
+  `outputs.jsonl`; `Answer.context` carries it (also when the model abstained; empty for a question
+  whose LLM call failed). `ragkit bench context RUN...` reports the mean distinct articles in the
+  prompt and how often all gold articles are there.
+- Result: on dev, bge-reranker-v2-m3 is level with B2 on SciFact and NFCorpus and +0.072 on FiQA;
+  bge-reranker-base and MiniLM are not better. On MultiHop-RAG the cap gives +0.063 accuracy, the
+  reranker +0.086, both +0.141 (see results.md). The shipping default stays `reranker: none` until
+  the user decides.
+- A plain `uv run` replaces CUDA torch with the CPU build. On a GPU machine, set `UV_NO_SYNC=1` as a
+  user environment variable after one `uv sync --all-extras --no-group cpu` (CLAUDE.md); a project
+  `uv.toml` would have overridden `[tool.uv]` in `pyproject.toml`, so none was added.

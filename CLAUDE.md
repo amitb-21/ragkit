@@ -55,6 +55,11 @@ All five must pass. Never mark a step done with a failing or skipped test.
 - torch is the CPU build everywhere by default. For a Windows machine with an NVIDIA GPU,
   `uv sync --all-extras --no-group cpu` installs the CUDA 13.2 build instead (`cuda` extra, needs a
   driver with CUDA 13.2). `embedder.device: auto` uses the GPU when torch sees one.
+- A plain `uv run` syncs the environment to the default (CPU torch) and replaces the CUDA build. On a
+  GPU machine, sync once with the CUDA command above and set the user environment variable
+  `UV_NO_SYNC=1` (`setx UV_NO_SYNC 1` on Windows, then open a new terminal): `uv run` then never
+  syncs, so the CUDA build stays. Run the sync command again after a dependency change. CI is
+  unaffected, since the variable is not in the repository.
 - Local LLM for development: Ollama (OpenAI-compatible endpoint at `http://localhost:11434/v1`).
 
 ## Layout

@@ -292,3 +292,85 @@ chunks of the one most similar article above the second article's. That is a hyp
 outputs do not record which 6 chunks reached the prompt, so it has not been checked. The fixes the
 earlier note named (diversity across articles, query decomposition) are the next steps.
 Run IDs: B2 `20261206T111355624992`, B3 `20261206T145156985092`.
+
+## Step 4.1b: reranker diagnosis (dev only; split `all` once, for the bug check)
+
+### 1. Bug check: BM25 top 100 reranked by MiniLM-L-6 on SciFact, split all (n = 300)
+
+| | nDCG@10 |
+|---|---|
+| BEIR paper, BM25 (Thakur et al. 2021, table 2) | 0.665 |
+| BEIR paper, BM25+CE (BM25 top 100 reranked by the MiniLM-L6 cross-encoder) | **0.688** |
+| Ours, `b3-bm25-ce` (BM25 `english`, top 100 documents, same cross-encoder, `max_length` 512) | **0.694** [0.649, 0.738] |
+
+Source: arXiv 2104.08663 v4, table 2, read at <https://arxiv.org/html/2104.08663v4>. Ours is 0.6
+points above, inside the 2-point limit, so the reranker code (query and passage order, truncation,
+title as part of the passage) is not the cause of B3's lower score. The paper's text does not name the
+checkpoint in the sentence read; that it is `ms-marco-MiniLM-L-6-v2` was not checked. Run
+`20261206T152232388824`. The runner allows split `all` for a reranker only for this config (BM25 alone,
+100 candidates).
+
+### 2. Larger rerankers on the BEIR dev sets, B3 against B2 (nDCG@10, paired, half precision on the GPU)
+
+| Dataset (n) | B2 | MiniLM-L6 (4.1) | bge-reranker-base | bge-reranker-v2-m3 |
+|---|---|---|---|---|
+| SciFact (90) | 0.788 | 0.738, -0.050 [-0.087, -0.017] | 0.756, -0.031 [-0.071, +0.007] | **0.798, +0.011 [-0.030, +0.053]** |
+| NFCorpus (97) | 0.335 | 0.329, -0.007 [-0.026, +0.012] | 0.295, **-0.040 [-0.066, -0.017]** | 0.329, -0.006 [-0.028, +0.015] |
+| FiQA (194) | 0.371 | 0.382, +0.011 [-0.017, +0.041] | 0.362, -0.009 [-0.040, +0.023] | **0.443, +0.072 [+0.042, +0.103]** |
+
+Rerank time per question for 40 passages, one question at a time, RTX 3050 (MiniLM in fp32, the two
+BGE models in fp16): MiniLM about 0.22-0.25 s, bge-reranker-base 0.50-0.83 s, bge-reranker-v2-m3
+1.3-1.7 s (FiQA mean 1281 ms, p95 total 3070 ms). Only v2-m3 is not worse than B2 on any set, and it
+is clearly better on FiQA; on SciFact and NFCorpus it is level with B2. Run IDs: SciFact
+`20261206T154820246812`, NFCorpus `20261206T155203133077`, FiQA `20261206T161238699286` (base:
+`...T153540256220`, `...T153747545983`, `...T154135187938`).
+
+### 3. MultiHop-RAG end to end, dev (n = 767, gpt-6-luna), the cap and the reranker
+
+`generation.max_chunks_per_doc: 2` passes over a document's third and later chunks when the prompt
+is filled (the ranking is untouched, so the reranker keeps all 40 candidates for the cap to choose
+from). Estimated at most $0.2749 per run; spent $0.1804, $0.1232, $0.1804, $0.1276 (total $0.6116).
+The retrieval metrics (hits@10 0.855, MRR@10 0.548) are the same in all four runs by construction.
+
+| Run | Accuracy | False abstention | Comparison | Inference | Temporal | Null |
+|---|---|---|---|---|---|---|
+| B2 | 0.602 | 0.390 | 0.389 | 0.837 | 0.389 | 0.989 |
+| B2 + cap 2 | 0.665 | 0.297 | 0.506 | 0.849 | 0.474 | 0.989 |
+| bge-reranker-v2-m3 | 0.688 | 0.275 | 0.556 | 0.902 | 0.429 | 0.989 |
+| bge-reranker-v2-m3 + cap 2 | **0.743** | **0.210** | 0.638 | 0.922 | 0.520 | 0.989 |
+
+Paired differences in accuracy, with 95% intervals:
+
+| Difference | All | Comparison | Inference | Temporal |
+|---|---|---|---|---|
+| B2 + cap - B2 | +0.063 [+0.037, +0.089] | +0.117 [+0.070, +0.163] | +0.012 [-0.024, +0.049] | +0.086 [+0.011, +0.160] |
+| reranker - B2 | +0.086 [+0.056, +0.116] | +0.167 [+0.105, +0.226] | +0.065 [+0.020, +0.110] | +0.040 [-0.040, +0.120] |
+| reranker + cap - B2 | **+0.141 [+0.110, +0.172]** | +0.249 [+0.191, +0.307] | +0.086 [+0.041, +0.131] | +0.131 [+0.046, +0.217] |
+| reranker + cap - B2 + cap | +0.078 [+0.051, +0.106] | +0.132 [+0.082, +0.183] | +0.073 [+0.024, +0.122] | +0.046 [-0.023, +0.114] |
+| reranker + cap - reranker | +0.055 [+0.034, +0.076] | +0.082 [+0.043, +0.125] | +0.020 [-0.004, +0.049] | +0.091 [+0.034, +0.149] |
+
+### The crowding hypothesis, from the chunks that reached the prompt (answerable questions, n = 677)
+
+| Run | Distinct articles in the 6 chunks (mean) | All gold articles present | Share of gold articles present |
+|---|---|---|---|
+| B2 | 3.26 | 24.7% | 0.590 |
+| B2 + cap 2 | 4.20 | 37.1% | 0.673 |
+| bge-reranker-v2-m3 | 3.14 | 37.2% | 0.676 |
+| bge-reranker-v2-m3 + cap 2 | 4.12 | 49.8% | 0.752 |
+
+(`ragkit bench context RUN...`; run IDs `20261206T161906850498`, `...T162420179822`,
+`...T162833240448`, `...T164215454911`.)
+
+- **Crowding is real in B2:** six chunks cover only 3.3 articles on average, and the full set of gold
+  articles is in the prompt for a quarter of the questions. Capping at 2 raises the articles to 4.2
+  and the complete-gold rate to 37%, and accuracy by 6.3 points (comparison +11.7, temporal +8.6).
+- **It is not why the MiniLM reranker lost.** The v2-m3 reranker does not spread the context any wider
+  than B2 (3.14 against 3.26 articles); it gains because it puts the gold articles in the prompt more
+  often (37% against 25%). The cap adds to it, since the two act on different things: the reranker on
+  which chunks are relevant, the cap on how many come from one article. The MiniLM run (4.1) has no
+  logged context, so the hypothesis cannot be checked for it; its cause stays unknown (a weaker model
+  is the plain reading, given it also lost on SciFact).
+- Even the best run has all gold articles in the prompt for half the questions. The cap is a coarse
+  tool; query decomposition (one search per hop) is the untried next step.
+- Only one cap value (2) and one answer model were tried, on dev only. The cap changes the prompt, not
+  the retrieval metrics, so the BEIR benchmarks are unaffected by it.

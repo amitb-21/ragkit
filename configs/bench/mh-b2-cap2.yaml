@@ -1,0 +1,3 @@
+# MultiHop-RAG end to end, B2 with at most 2 chunks of one article in the prompt.
+extends: mh-b2-hybrid.yaml
+generation: { max_chunks_per_doc: 2 }

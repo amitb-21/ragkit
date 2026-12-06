@@ -615,6 +615,43 @@ def bench_compare(
         )
 
 
+@bench.command("context")
+def bench_context(
+    run_ids: Annotated[list[str], typer.Argument(help="End-to-end run IDs.")],
+    name: Annotated[
+        str, typer.Option("--benchmark", help="multihop-rag or mtrag.")
+    ] = "multihop-rag",
+    data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
+    results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
+    config: Annotated[
+        Path, typer.Option("--config", help="Configuration (for the splits directory).")
+    ] = Path("configs/base.yaml"),
+) -> None:
+    """How many articles each run's prompts held, and how often all the gold ones were there."""
+    from eval import context
+    from eval.benchmarks import mtrag, multihop_rag
+
+    module = mtrag if name == mtrag.NAME else multihop_rag
+    adapter = module.adapter_for(data_dir, Path(load_runtime_config(config).eval.splits_dir))
+    gold: dict[str, set[str]] = {}
+    for item in adapter.items("all"):
+        gold[item.id] = {span.doc_id for span in item.evidence}
+    typer.echo(
+        f"{'run':<64} {'n':>4} {'articles':>9} {'chunks':>7} {'all gold':>9} {'gold share':>11}"
+    )
+    for run_id in run_ids:
+        try:
+            found = context.coverage_of_run(results_dir, run_id, gold)
+        except ValueError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(
+            f"{run_id:<64} {found.questions:>4} {found.mean_distinct_articles:>9.2f} "
+            f"{found.mean_chunks:>7.2f} {found.all_gold_present:>9.3f} "
+            f"{found.mean_gold_share:>11.3f}"
+        )
+
+
 @bench.command("report")
 def bench_report(
     name: Annotated[str, typer.Argument(help="Benchmark, for example beir-scifact.")],

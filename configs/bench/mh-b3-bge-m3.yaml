@@ -1,0 +1,4 @@
+# MultiHop-RAG end to end: B2 with bge-reranker-v2-m3 choosing the context chunks from the 40
+# candidates (half precision on the GPU).
+extends: mh-b2-hybrid.yaml
+reranker: { type: cross-encoder, model: BAAI/bge-reranker-v2-m3, batch_size: 8, max_length: 512, device: cuda, dtype: float16 }
