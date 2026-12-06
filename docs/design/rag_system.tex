@@ -685,7 +685,7 @@ class VectorStore(Protocol):
     async def list_chunks(self, index: str) -> list[Chunk]: ...  # rebuilds keyword index
     async def save(self) -> None: ...                            # persist to disk
     async def generation(self, index: str) -> int: ...           # bumped by each save
-    async def refresh(self) -> None: ...                         # re-read after a change
+    async def refresh(self, index: str) -> None: ...             # re-read after a change
 
 class KeywordIndex(Protocol):
     async def upsert(self, index: str, chunks: Sequence[Chunk]) -> None: ...
@@ -2252,6 +2252,13 @@ ragkit bench report multihop-rag           # table with confidence intervals vs.
         provides it, so retrieval metrics are computed the same way on every benchmark.
   \item Where a benchmark has its own official scorer, implement it exactly and report it alongside
         your metrics; otherwise your numbers cannot be compared with published ones.
+  \item \textbf{MultiHop-RAG scoring.} The official rule counts an answer as correct if it shares
+        any lowercase word with the gold answer, so it is lenient; a strict score (the whole gold
+        answer as whole words) is reported beside it. The system's \code{NOT\_FOUND} is scored as the
+        benchmark's ``Insufficient Information''. A short-answer prompt (\code{answer\_short\_v1})
+        is used because the scorer compares a word or entity, and chunk titles carry each article's
+        source and date, which comparison and temporal questions refer to. Questions whose request
+        failed are re-run, never silently dropped, so every reported $n$ is the whole split.
   \item Check each dataset's licence before redistributing anything; keep downloaded data out of Git.
 \end{itemize}
 
