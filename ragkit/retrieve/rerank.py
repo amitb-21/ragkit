@@ -23,10 +23,15 @@ from ragkit.registry import register
 from ragkit.retrieve import fake as _fake  # noqa: F401  (registers "fake")
 
 
-def _load_model(*, model: str, device: str, max_length: int, revision: str | None) -> Any:
+def _load_model(
+    *, model: str, device: str, max_length: int, revision: str | None, dtype: str | None = None
+) -> Any:
     from sentence_transformers import CrossEncoder  # slow import: only when needed
 
-    return CrossEncoder(model, device=device, max_length=max_length, revision=revision)
+    kwargs: dict[str, Any] = {}
+    if dtype is not None:
+        kwargs["model_kwargs"] = {"torch_dtype": dtype}
+    return CrossEncoder(model, device=device, max_length=max_length, revision=revision, **kwargs)
 
 
 @register("reranker", "cross-encoder")
@@ -38,18 +43,25 @@ class CrossEncoderReranker:
         max_length: int = 512,
         device: str = "auto",
         revision: str | None = None,
+        dtype: str | None = None,
         loader: Callable[..., Any] | None = None,
     ) -> None:
         if batch_size <= 0:
             raise ValueError(f"batch_size must be positive, got {batch_size}")
         if max_length <= 0:
             raise ValueError(f"max_length must be positive, got {max_length}")
+        if dtype not in (None, "float16"):
+            raise ValueError(f"dtype must be float16 or unset, got {dtype!r}")
+        resolved = _resolve_device(device)
+        if dtype == "float16" and not resolved.startswith("cuda"):
+            raise ValueError(f"dtype float16 needs a GPU; the device here is {resolved!r}")
         self._model_id = model
         self._batch_size = batch_size
         self._lock = threading.Lock()
         load = loader if loader is not None else _load_model
+        options = {} if dtype is None else {"dtype": dtype}
         self._model = load(
-            model=model, device=_resolve_device(device), max_length=max_length, revision=revision
+            model=model, device=resolved, max_length=max_length, revision=revision, **options
         )
 
     @property

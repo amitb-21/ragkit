@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,31 @@ async def test_a_reranker_chooses_the_context_and_a_verifier_sees_what_was_given
     assert text == "Yes [1]."
     assert {n: c.chunk_id for n, c in cited.items()} == {1: "c4", 2: "c3", 3: "c2"}
     assert answer.verification is not None
+
+
+async def test_the_answer_lists_the_chunks_that_reached_the_prompt_in_order() -> None:
+    answer = await ask(pipeline(ranked(1, 2, 3, 4), FakeLLM(["Yes [1]."])))
+    assert [c.chunk_id for c in answer.context] == ["c1", "c2", "c3"]  # context_chunks is 3
+    refused = await ask(pipeline(ranked(1, 2), FakeLLM(["NOT_FOUND"])))
+    assert [c.chunk_id for c in refused.context] == ["c1", "c2"]  # shown, and not enough
+
+
+async def test_a_per_document_cap_reranks_every_candidate_then_fills_the_context() -> None:
+    # c1, c2 are two chunks of one article; the cap of one lets c3 and c4 in
+    same = [ScoredChunk(replace(chunk(n), doc_id="doc.md"), 1.0, "rrf") for n in (1, 2)]
+    results = same + ranked(3, 4)
+    reranker = ReversingReranker()
+    prompt = PromptBuilder(
+        WordTokenizer(), context_chunks=3, context_max_tokens=3000, max_chunks_per_doc=1
+    )
+    settings = PipelineConfig(candidates=7, context_chunks=3, max_answer_tokens=50)
+    built = RAGPipeline(FakeRetriever(results), prompt, FakeLLM(["Yes [1].", "Yes [1]."]), settings)
+    plain = await ask(built)
+    assert [c.chunk_id for c in plain.context] == ["c1", "c3", "c4"]
+    built.reranker = reranker
+    reranked = await ask(built)
+    assert reranker.top_n == 4  # everything retrieved, so the cap has chunks to choose from
+    assert [c.chunk_id for c in reranked.context] == ["c4", "c3", "c2"]
 
 
 class Clock:

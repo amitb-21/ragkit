@@ -147,6 +147,7 @@ def test_new_types_have_the_agreed_fields() -> None:
         "usage",
         "trace_id",
         "standalone_question",
+        "context",
     ]
 
 

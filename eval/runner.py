@@ -301,10 +301,13 @@ async def run_benchmark(
         raise ValueError("retrieval.query_transform is not built yet; remove it for this run")
     if len(sources) > 1 and retrieval.fusion.type != "rrf":
         raise ValueError(f"unknown fusion {retrieval.fusion.type!r}; only rrf is built")
-    if split == "all" and config.reranker.type != "none":
+    # The one reranked number there is: the BEIR paper's "BM25+CE", BM25's top 100 reranked.
+    published_rerank = tuple(sources) == ("bm25",) and retrieval.candidates == DEPTH
+    if split == "all" and config.reranker.type != "none" and not published_rerank:
         raise ValueError(
             "split 'all' is only a sanity check of a single retriever against its published "
-            "number; a run with a reranker has none, use dev"
+            "number; a reranker has one only on BM25's top 100 (sources: [bm25], "
+            f"retrieval.candidates: {DEPTH}), use dev"
         )
     if split == "all":
         say(

@@ -163,3 +163,20 @@ async def test_the_real_model_puts_the_answering_passage_first() -> None:
     ]
     out = await reranker.rerank("How many sick leave days are there?", candidates, top_n=3)
     assert out[0].chunk.chunk_id == "c2"
+
+
+def test_half_precision_is_passed_to_the_loader_only_when_asked_and_only_on_a_gpu() -> None:
+    _, (_, plain) = make(device="cpu")
+    assert "dtype" not in plain  # the loader's own default, as before
+    _, (_, half) = make(device="cuda", dtype="float16")
+    assert half["dtype"] == "float16"
+    with pytest.raises(ValueError, match=r"float16.*GPU"):
+        make(device="cpu", dtype="float16")
+    with pytest.raises(ValueError, match="dtype"):
+        make(device="cuda", dtype="float8")
+
+
+def test_the_config_section_carries_the_dtype_to_the_adapter() -> None:
+    config = AppConfig(reranker={"type": "fake", "dtype": "float16"})
+    assert config.reranker.dtype == "float16"
+    assert AppConfig().reranker.dtype is None

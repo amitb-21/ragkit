@@ -267,6 +267,7 @@ async def _answer_one(
         "status": None,
         "citations": [],
         "retrieved": [],
+        "context": [],
         "metrics": {},
         "timings_ms": {},
         "input_tokens": 0,
@@ -296,6 +297,10 @@ async def _answer_one(
         status=answer.status,
         citations=[_citation(c) for c in answer.citations],
         retrieved=_retrieved(retrieved),
+        context=[
+            {"n": n, "doc_id": c.doc_id, "chunk_id": c.chunk_id}
+            for n, c in enumerate(answer.context, start=1)
+        ],
         metrics={**adapter.score(item, answer), **adapter.score_retrieval(item, retrieved)},
         timings_ms=dict(answer.timings_ms),
         standalone=answer.standalone_question,

@@ -199,6 +199,8 @@ def _mutate(value: Any, path: tuple[str, ...]) -> Any:
         return ["Clause"]
     if path == ("chunker", "keep_together_max_tokens"):
         return 448
+    if path == ("generation", "max_chunks_per_doc"):
+        return 2  # off (None) by default: a number is a change
     if isinstance(value, bool):
         return not value
     if isinstance(value, int):

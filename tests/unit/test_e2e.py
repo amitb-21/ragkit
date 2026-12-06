@@ -176,6 +176,36 @@ async def test_each_question_keeps_its_own_retrieved_chunks(
     assert rivals["retrieved"][0]["doc_id"] == "https://example.test/rivals"
 
 
+async def test_each_question_records_the_chunks_that_reached_the_prompt(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    result = await run(adapter, make_config(tmp_path), Oracle(adapter), tmp_path)
+    answered = [line for line in outputs(result) if line["status"] is not None]
+    assert answered
+    for line in answered:
+        context = line["context"]
+        if not line["retrieved"]:  # nothing retrieved: abstained without a prompt
+            assert context == []
+            continue
+        assert 1 <= len(context) <= 5  # context_chunks
+        assert [c["n"] for c in context] == list(range(1, len(context) + 1))
+        retrieved = [(r["doc_id"], r["chunk_id"]) for r in line["retrieved"]]
+        assert [(c["doc_id"], c["chunk_id"]) for c in context] == retrieved[: len(context)]
+        assert {c["n"] for c in line["citations"]} <= {c["n"] for c in context}
+    # a question that failed has no answer to take the context from
+    assert all(line["context"] == [] for line in outputs(result) if line["status"] is None)
+
+
+async def test_a_per_document_cap_shows_in_what_reached_the_prompt(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    capped = make_config(tmp_path, "generation: { max_chunks_per_doc: 1 }\n")
+    result = await run(adapter, capped, Oracle(adapter), tmp_path)
+    for line in outputs(result):
+        docs = [c["doc_id"] for c in line["context"]]
+        assert len(docs) == len(set(docs))
+
+
 async def test_a_limit_runs_a_stable_sample_and_names_the_run_after_it(
     adapter: MultiHopRagAdapter, tmp_path: Path
 ) -> None:

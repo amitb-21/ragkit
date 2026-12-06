@@ -149,10 +149,43 @@ def test_braces_and_placeholders_in_the_text_are_not_expanded() -> None:
     assert user_message(prompt).endswith("Question: what is {sources}?")
 
 
+def two_per_article() -> list[ScoredChunk]:
+    # a1 a2 a3 are three chunks of article "a", the best ranked; b and c have one each
+    names = [("a", 1), ("a", 2), ("a", 3), ("b", 1), ("c", 1)]
+    return ranked(*(chunk(f"{d}{n}", doc_id=d) for d, n in names))
+
+
+def test_without_a_cap_one_article_can_fill_the_context() -> None:
+    prompt = builder(context_chunks=3).build("q", two_per_article())
+    assert [s.chunk.doc_id for s in prompt.sources] == ["a", "a", "a"]
+
+
+def test_a_cap_per_document_lets_the_next_documents_in_and_keeps_the_order() -> None:
+    prompt = builder(context_chunks=4, max_chunks_per_doc=2).build("q", two_per_article())
+    assert [s.chunk.text for s in prompt.sources] == ["a1", "a2", "b1", "c1"]
+    assert prompt.dropped == 0  # chunks held back by the cap are not budget drops
+
+
+def test_a_cap_of_one_gives_one_chunk_per_document() -> None:
+    prompt = builder(context_chunks=5, max_chunks_per_doc=1).build("q", two_per_article())
+    assert [s.chunk.text for s in prompt.sources] == ["a1", "b1", "c1"]
+
+
+def test_the_cap_is_applied_before_the_token_budget() -> None:
+    chunks = [words("a", 10), words("a", 10), words("b", 10)]  # 11 tokens each
+    prompt = builder(context_max_tokens=22, max_chunks_per_doc=1).build("q", ranked(*chunks))
+    assert [s.chunk.doc_id for s in prompt.sources] == ["a", "b"]
+
+
 @pytest.mark.parametrize("options", [{"context_chunks": 0}, {"context_max_tokens": 0}])
 def test_limits_must_be_positive(options: dict[str, int]) -> None:
     with pytest.raises(ValueError, match="positive"):
         builder(**options)
+
+
+def test_a_cap_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="max_chunks_per_doc"):
+        builder(max_chunks_per_doc=0)
 
 
 def test_the_prompt_version_is_part_of_the_config_hash() -> None:
@@ -161,3 +194,14 @@ def test_the_prompt_version_is_part_of_the_config_hash() -> None:
     data = config.model_dump(mode="json")
     data["generation"]["prompt"] = "answer_v2"
     assert AppConfig(**data).config_hash() != AppConfig(**config.model_dump()).config_hash()
+
+
+def test_the_cap_is_a_generation_setting_off_by_default() -> None:
+    config = load_config("configs/base.yaml")
+    assert config.generation.max_chunks_per_doc is None
+    data = config.model_dump(mode="json")
+    data["generation"]["max_chunks_per_doc"] = 2
+    assert AppConfig(**data).config_hash() != config.config_hash()
+    data["generation"]["max_chunks_per_doc"] = 0
+    with pytest.raises(ValueError, match="max_chunks_per_doc"):
+        AppConfig(**data)

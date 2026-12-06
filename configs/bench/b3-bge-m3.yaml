@@ -1,0 +1,4 @@
+# B3 with BAAI/bge-reranker-v2-m3 (568M parameters), half precision on the GPU.
+extends: b2-hybrid.yaml
+retrieval: { candidates: 40 }
+reranker: { type: cross-encoder, model: BAAI/bge-reranker-v2-m3, batch_size: 8, max_length: 512, device: cuda, dtype: float16 }

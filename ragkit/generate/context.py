@@ -67,13 +67,17 @@ class PromptBuilder:
         version: str = "answer_v1",
         context_chunks: int = 5,
         context_max_tokens: int = 3000,
+        max_chunks_per_doc: int | None = None,
     ) -> None:
         if context_chunks <= 0 or context_max_tokens <= 0:
             raise ValueError("context_chunks and context_max_tokens must be positive")
+        if max_chunks_per_doc is not None and max_chunks_per_doc <= 0:
+            raise ValueError(f"max_chunks_per_doc must be positive, got {max_chunks_per_doc}")
         self._tokenizer = tokenizer
         self._template = load_template(version)
         self._context_chunks = context_chunks
         self._max_tokens = context_max_tokens
+        self.max_chunks_per_doc = max_chunks_per_doc  # None: no cap
 
     @property
     def version(self) -> str:
@@ -90,13 +94,28 @@ class PromptBuilder:
             lines.append(f"Assistant: {_contain(answer)}")
         return "\n".join(lines)
 
+    def _within_cap(self, ranked: Sequence[ScoredChunk]) -> list[ScoredChunk]:
+        cap = self.max_chunks_per_doc
+        if cap is None:
+            return list(ranked)
+        taken: dict[str, int] = {}
+        kept: list[ScoredChunk] = []
+        for scored in ranked:
+            doc = scored.chunk.doc_id
+            if taken.get(doc, 0) < cap:
+                taken[doc] = taken.get(doc, 0) + 1
+                kept.append(scored)
+        return kept
+
     def build(
         self, question: str, ranked: Sequence[ScoredChunk], history: Sequence[Turn] = ()
     ) -> BuiltPrompt:
         """``history`` is shown before the question and never cited. ``ranked`` is best first;
         the budget cuts from the bottom of the ranking, and the best chunk is always kept, so
-        that retrieved evidence never turns into an empty context."""
-        candidates = ranked[: self._context_chunks]
+        that retrieved evidence never turns into an empty context. With ``max_chunks_per_doc``, a
+        document's chunks beyond that many are passed over (the ranking itself is untouched), so
+        the next documents' chunks take their places."""
+        candidates = self._within_cap(ranked)[: self._context_chunks]
         entries: list[str] = []
         used = 0
         for number, scored in enumerate(candidates, start=1):

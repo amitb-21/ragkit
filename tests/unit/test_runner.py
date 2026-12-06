@@ -418,6 +418,28 @@ async def test_a_reranked_run_is_not_a_published_number_so_all_is_refused(
         await run(adapter, rerank_config(tmp_path), tmp_path, split="all")
 
 
+async def test_all_is_allowed_for_one_reranked_config_the_beir_paper_publishes(
+    adapter: BeirAdapter, tmp_path: Path
+) -> None:
+    # BM25's top 100 documents reranked: the paper's "BM25+CE" row
+    cfg = rerank_config(tmp_path, "bm25", candidates=100)
+    result = await run(adapter, cfg, tmp_path, split="all")
+    assert (result.record.split, result.record.n_questions) == ("all", 3)
+    assert result.record.model_ids["reranker"] == "fake"
+
+
+@pytest.mark.parametrize(
+    ("source", "candidates"), [("bm25", 40), ("dense", 100)]
+)  # fewer candidates, or another first stage: no published number
+async def test_all_stays_refused_for_any_other_reranked_config(
+    adapter: BeirAdapter, tmp_path: Path, source: str, candidates: int
+) -> None:
+    with pytest.raises(ValueError, match="reranker"):
+        await run(
+            adapter, rerank_config(tmp_path, source, candidates=candidates), tmp_path, split="all"
+        )
+
+
 async def test_a_reranked_hybrid_run_works_on_the_fused_candidates(
     adapter: BeirAdapter, tmp_path: Path
 ) -> None:

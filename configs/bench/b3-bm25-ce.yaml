@@ -1,0 +1,6 @@
+# The BEIR paper's "BM25+CE" row (Thakur et al. 2021, table 2): BM25's top 100 documents reranked
+# by the MiniLM-L6 MS MARCO cross-encoder. Run on split "all" only, to check the reranker against
+# the published number (SciFact 0.688); the one reranked config the runner allows there.
+extends: b0-bm25.yaml
+retrieval: { candidates: 100 }
+reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2, batch_size: 32, max_length: 512, device: auto }

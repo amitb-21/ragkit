@@ -218,6 +218,7 @@ class RerankerConfig(_Section):
     batch_size: int = Field(default=32, gt=0)  # passages scored per model call
     max_length: int = Field(default=512, gt=0)  # tokens of question and passage read together
     device: str = "auto"  # auto: cuda if torch can see a GPU, else cpu
+    dtype: str | None = None  # None: the model's own; "float16" halves memory (GPU only)
 
 
 class RetrievalConfig(_Section):
@@ -240,6 +241,7 @@ class GenerationConfig(_Section):
     prompt: str = "answer_v1"  # a file in ragkit/generate/prompts/
     context_chunks: int = Field(default=5, gt=0)
     context_max_tokens: int = Field(default=3000, gt=0)  # counted with chunker.tokenizer
+    max_chunks_per_doc: int | None = Field(default=None, gt=0)  # None: no cap per document
     max_answer_tokens: int = Field(default=500, gt=0)
     abstain_threshold: float = 0.15  # calibrated on the dev set
 

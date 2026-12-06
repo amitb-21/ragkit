@@ -67,7 +67,10 @@ def _usage(completion: Completion) -> dict[str, float]:
 
 
 def _not_found(
-    trace: Trace, usage: Mapping[str, float] | None = None, standalone: str = ""
+    trace: Trace,
+    usage: Mapping[str, float] | None = None,
+    standalone: str = "",
+    context: Sequence[Chunk] = (),
 ) -> Answer:
     return Answer(
         status="not_found",
@@ -76,6 +79,7 @@ def _not_found(
         usage=usage or {},
         trace_id=trace.trace_id,
         standalone_question=standalone,
+        context=context,
     )
 
 
@@ -145,6 +149,7 @@ class RAGPipeline:
             version=config.generation.prompt,
             context_chunks=config.generation.context_chunks,
             context_max_tokens=config.generation.context_max_tokens,
+            max_chunks_per_doc=config.generation.max_chunks_per_doc,
         )
         settings = PipelineConfig(
             candidates=config.retrieval.candidates,
@@ -229,10 +234,11 @@ class RAGPipeline:
         with trace.span("retrieve"):
             ranked = await self.retriever.retrieve(question, self.config.candidates)
         if self.reranker is not None and ranked:
+            # With a cap per document the prompt may pass over some of the best chunks, so the
+            # whole ranking is kept for it to choose from; without one it uses only the first few.
+            keep = len(ranked) if self.prompt.max_chunks_per_doc else self.config.context_chunks
             with trace.span("rerank"):
-                ranked = await self.reranker.rerank(
-                    question.text, ranked, top_n=self.config.context_chunks
-                )
+                ranked = await self.reranker.rerank(question.text, ranked, top_n=keep)
         if not ranked:
             return _not_found(trace, extra, standalone)
 
@@ -251,8 +257,9 @@ class RAGPipeline:
             )
         usage = {**_usage(completion), **extra}
         parsed = parse_answer(text, len(prompt.sources))
+        context = [source.chunk for source in prompt.sources]
         if parsed.not_found:
-            return _not_found(trace, usage, standalone)
+            return _not_found(trace, usage, standalone, context)
         if completion.finish_reason == "length":
             usage["truncated"] = 1
             _log.warning("the answer was cut off at generation.max_answer_tokens")
@@ -278,4 +285,5 @@ class RAGPipeline:
             usage=usage,
             trace_id=trace.trace_id,
             standalone_question=standalone,
+            context=context,
         )
