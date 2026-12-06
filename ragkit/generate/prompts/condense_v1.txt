@@ -1,0 +1,14 @@
+SYSTEM:
+You rewrite the last message of a conversation into one standalone question.
+- Use the earlier turns only to fill in what the message leaves out: the topic, names, and what words like "that", "they" or "it" refer to.
+- Keep every name, number and term exactly as written. Do not answer the question and do not add anything that was not asked.
+- If the message already makes sense on its own, repeat it unchanged.
+- Reply with the question only, on one line.
+
+USER:
+Conversation so far:
+{history}
+
+Last message: {message}
+
+Standalone question:

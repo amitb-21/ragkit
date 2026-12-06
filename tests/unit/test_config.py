@@ -189,6 +189,8 @@ def _mutate(value: Any, path: tuple[str, ...]) -> Any:
         return ["bm25"]  # only "bm25" and "dense" exist
     if path == ("eval", "split"):
         return "test" if value != "test" else "dev"
+    if path == ("conversation", "condense_when"):
+        return "always" if value != "always" else "auto"
     if path == ("chunker", "overlap"):
         return "none" if value != "none" else "last_block"
     if path == ("chunker", "merge_small"):

@@ -179,3 +179,41 @@ context, or noisy), 1759, 2042 (answered, gold arguable), 0824 (correct), 0337 (
 
 Not yet tried, and what these numbers suggest: more context chunks or retrieval per source article
 for multi-hop questions; a prompt that allows a best-effort Yes/No when some sources are present.
+
+## MTRAG, multi-turn (step 3.6)
+
+Config `mtrag-b2-hybrid` (BM25 + dense fused with RRF, no reranker, 5 passages of context,
+`gpt-6-luna`), all four corpora (clapnq, cloud, fiqa, govt; 366k passages), `dev` split of 33
+whole conversations, **`--limit 30` tasks** (25 later turns, 5 first turns; 5 of the 30 are
+unanswerable). `mtrag-b2-hybrid-norewrite` is the same with `conversation.enabled: false`: a
+follow-up is retrieved as typed, though the answer prompt still sees the two earlier turns. History
+is the benchmark's reference turns, not our own earlier answers. Commit `aacb2f7` plus step 3.6.
+Paired by task (`ragkit bench compare`), difference is rewriting minus no rewriting.
+
+| Metric | Turns | No rewriting | Rewriting | Difference, 95% CI | n |
+|---|---|---|---|---|---|
+| Recall@5 (passages) | first | 0.500 | 0.500 | +0.000 | 4 |
+| Recall@5 (passages) | **later** | **0.210** | **0.407** | **+0.197 [+0.097, +0.303]** | 25 |
+| nDCG@5 | later | 0.217 | 0.412 | +0.195 [+0.077, +0.317] | 25 |
+| Answer ROUGE-L | later | 0.121 | 0.232 | +0.111 [+0.060, +0.171] | 25 |
+| Answer token recall | later | 0.131 | 0.235 | | 25 |
+| False abstention | later | 0.320 | 0.040 | -0.280 [-0.480, -0.080] | 25 |
+
+Later-turn gap: without rewriting a follow-up retrieves at 0.21 Recall@5, **less than half** the
+0.50 of a first turn; with rewriting 0.41 (first turns have only 4 tasks with evidence, so their
+0.50 has a very wide interval, [0.13, 0.88]). Rewriting closes about two thirds of the gap here.
+It costs one extra short call per follow-up: $0.0072 for the rewriting run against $0.0061 without
+(30 tasks, 61k against 45k input tokens). Unanswerable tasks: both runs abstain on all 5.
+
+Scoring is the benchmark's algorithmic part only (token recall, ROUGE-L from the official code,
+without citation marks), plus Recall@5 and nDCG@5 over passages. No BERTScore or judge metrics.
+**n = 30 is a smoke run, not a result**; the intervals are wide and by-domain or by-answerability
+cells have 1 to 13 tasks. The full dev split (and test, once) is for a later step.
+
+Read by hand (rewritten question, then answer): "Vitamin C research" became "history of vitamin C
+research involving guinea pigs" (right, recall 1.0); "What about HIV pandemic?" became "Did the HIV
+pandemic kill many people?" (right); "What items should I keep?" gained "in the sheltered rooms
+designated for use" (right). Failure: "how can I protect myself if I am the whistleblower" became
+"...at the Office of the New York State Attorney General press conference", which pulled an
+irrelevant detail out of the history into the query (Recall@5 0.5). Rewriting also leaves 5 first
+turns alone; 40% of first turns are still falsely abstained, in both runs.

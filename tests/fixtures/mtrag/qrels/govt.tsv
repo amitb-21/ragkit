@@ -1,0 +1,7 @@
+query-id	corpus-id	score
+govtconv0<::>1	govt-p1	1
+govtconv0<::>2	govt-p1	1
+govtconv0<::>2	govt-p3	1
+govtconv1<::>1	govt-p2	1
+govtconv1<::>2	govt-p2	1
+govtconv1<::>2	govt-p3	1

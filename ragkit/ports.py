@@ -14,12 +14,14 @@ import numpy as np
 from ragkit.models import (
     Chunk,
     Completion,
+    Condensed,
     Document,
     EmbedderFingerprint,
     Filter,
     Message,
     Query,
     ScoredChunk,
+    Turn,
     Verification,
 )
 
@@ -158,3 +160,20 @@ class Cache(Protocol):
 
 
 # The design's Judge port is added in Step 4.4, once EvalItem and Grades exist (Step 2.1).
+
+
+class SessionStore(Protocol):
+    """Short-term conversation history, one user per session (design 11.7). A session ID that
+    belongs to another user is an error; one that has expired has no history."""
+
+    async def history(self, session_id: str, user_id: str, max_turns: int) -> list[Turn]: ...
+
+    async def append(self, session_id: str, user_id: str, turn: Turn) -> None: ...
+
+    async def delete(self, session_id: str, user_id: str) -> None: ...
+
+
+class QuestionCondenser(Protocol):
+    """Rewrites a follow-up message into a question that makes sense on its own."""
+
+    async def condense(self, history: Sequence[Turn], message: str) -> Condensed: ...

@@ -130,3 +130,26 @@ class Answer:
     timings_ms: Mapping[str, float] = field(default_factory=dict)  # per pipeline stage
     usage: Mapping[str, float] = field(default_factory=dict)  # tokens, cost_usd, ...
     trace_id: str = ""
+    standalone_question: str = ""  # the follow-up as rewritten for retrieval; empty if it was not
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One exchange of a conversation: what the user asked, what the system answered, and which
+    chunks that answer cited (design 11.7)."""
+
+    question: str
+    answer: str
+    cited_chunk_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Condensed:
+    """A follow-up message as a standalone question, and what producing it cost."""
+
+    text: str
+    skipped: bool = False  # the message already stood alone, or there was no history
+    cached: bool = False
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None

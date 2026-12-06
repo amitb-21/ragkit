@@ -276,6 +276,20 @@ class LLMConfig(_Section):
     prices: dict[str, ModelPriceConfig] = Field(default_factory=_default_prices)
 
 
+class ConversationConfig(_Section):
+    """Short-term, in-session memory (design 11.7); nothing is kept across sessions."""
+
+    enabled: bool = True
+    path: str = "data/sessions.sqlite"
+    ttl_s: float = Field(default=1800, gt=0)  # a session expires this long after its last turn
+    keep_turns: int = Field(default=20, gt=0)  # stored per session
+    history_turns: int = Field(default=3, gt=0)  # read, and shown to the condenser
+    answer_turns: int = Field(default=2, ge=0)  # of those, shown to the answer prompt
+    condense_prompt: str = "condense_v1"
+    condense_when: Literal["auto", "always"] = "auto"  # auto skips a message that stands alone
+    condense_max_tokens: int = Field(default=100, gt=0)
+
+
 class VerifierConfig(_Section):
     type: str = "none"  # none | nli | llm-judge
 
@@ -323,6 +337,7 @@ class AppConfig(BaseSettings):
     generation: GenerationConfig = GenerationConfig()
     llm: LLMConfig = LLMConfig()
     verifier: VerifierConfig = VerifierConfig()
+    conversation: ConversationConfig = ConversationConfig()
     cache: CacheConfig = CacheConfig()
     eval: EvalConfig = EvalConfig()
 

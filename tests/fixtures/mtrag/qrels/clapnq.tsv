@@ -1,0 +1,7 @@
+query-id	corpus-id	score
+clapnqconv0<::>1	clapnq-p1	1
+clapnqconv0<::>2	clapnq-p1	1
+clapnqconv0<::>2	clapnq-p3	1
+clapnqconv1<::>1	clapnq-p2	1
+clapnqconv1<::>2	clapnq-p2	1
+clapnqconv1<::>2	clapnq-p3	1

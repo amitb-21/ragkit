@@ -1,0 +1,7 @@
+query-id	corpus-id	score
+fiqaconv0<::>1	fiqa-p1	1
+fiqaconv0<::>2	fiqa-p1	1
+fiqaconv0<::>2	fiqa-p3	1
+fiqaconv1<::>1	fiqa-p2	1
+fiqaconv1<::>2	fiqa-p2	1
+fiqaconv1<::>2	fiqa-p3	1

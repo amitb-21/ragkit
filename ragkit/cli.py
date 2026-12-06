@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import sys
 import time
+import uuid
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
@@ -291,6 +292,58 @@ def ask(
         )
 
 
+async def _chat(config: AppConfig, name: str, session: str) -> None:
+    pipeline = RAGPipeline.from_config(config)
+    try:
+        typer.echo(f"collection: {config.index_name(name)}   session: {session}")
+        typer.echo("Ask a question; follow-ups are understood. /exit or an empty input line ends.")
+        while True:
+            typer.echo("you> ", nl=False)
+            line = sys.stdin.readline()
+            if not line or line.strip() in ("/exit", "/quit"):
+                return
+            if not line.strip():
+                continue
+            try:
+                answer = await pipeline.answer(
+                    Query(line.strip(), name), session_id=session, user_id="local"
+                )
+            except (ValueError, LLMError) as exc:
+                typer.echo(f"error: {exc}", err=True)
+                continue
+            if answer.standalone_question:
+                typer.echo(f"rewritten: {answer.standalone_question}")
+            _print_answer(answer)
+            if "generate" not in answer.timings_ms:
+                typer.echo(
+                    f"nothing was retrieved from {config.index_name(name)} (has it been ingested?)",
+                    err=True,
+                )
+    finally:
+        await pipeline.aclose()
+
+
+@app.command()
+def chat(
+    collection: CollectionOption = None,
+    config: ConfigOption = None,
+    session: Annotated[
+        str | None, typer.Option("--session", help="Continue this session (default: a new one).")
+    ] = None,
+) -> None:
+    """Talk to a collection: follow-up questions are rewritten using the conversation."""
+    try:
+        loaded = _config(config)
+        if not loaded.conversation.enabled:
+            raise ValueError("conversations are switched off (conversation.enabled)")
+        asyncio.run(
+            _chat(loaded, collection or loaded.collection, session or uuid.uuid4().hex[:12])
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
 bench = typer.Typer(no_args_is_help=True, help="Public benchmarks.")
 app.add_typer(bench, name="bench")
 
@@ -304,12 +357,15 @@ def bench_prepare(
     config: ConfigOption = None,
 ) -> None:
     """Download a benchmark, convert it, and freeze or verify its dev/test split."""
-    from eval.benchmarks import beir, multihop_rag  # needs the 'eval' extra
+    from eval.benchmarks import beir, mtrag, multihop_rag  # needs the 'eval' extra
 
     try:
         splits_dir = Path(_config(config).eval.splits_dir)
         if name == multihop_rag.NAME:
             _print_multihop_prepare(multihop_rag.prepare(data_dir, splits_dir))
+            return
+        if name == mtrag.NAME:
+            _print_mtrag_prepare(mtrag.prepare(data_dir, splits_dir))
             return
         report = beir.prepare(name, data_dir, splits_dir)
     except ValueError as exc:
@@ -335,6 +391,29 @@ def bench_prepare(
     typer.echo(f"split file: {report.split_path.as_posix()} ({action})")
 
 
+def _print_mtrag_prepare(report: Any) -> None:
+    state = "downloaded" if report.downloaded else "already downloaded"
+    typer.echo(
+        f"{report.name} ({report.source['repo']} @ {report.source['revision'][:7]}, {state})"
+    )
+    typer.echo(f"{report.conversations} conversations, {report.tasks} tasks")
+    for domain, count in report.per_domain.items():
+        typer.echo(f"  {domain}: {count} tasks, {report.passages[domain]} passages")
+    for kind, count in report.per_answerability.items():
+        typer.echo(f"  {kind.lower()}: {count}")
+    typer.echo(f"first turns: {report.first_turns}   later turns: {report.later_turns}")
+    if report.judged_missing:
+        typer.echo(
+            f"warning: {report.judged_missing} judged passages are not in their corpus", err=True
+        )
+    typer.echo(
+        f"dev: {report.dev} conversations   test: {report.test} conversations "
+        "(whole conversations, stratified by domain)"
+    )
+    action = "created" if report.split_created else "unchanged"
+    typer.echo(f"split file: {report.split_path.as_posix()} ({action})")
+
+
 def _print_multihop_prepare(report: Any) -> None:
     state = "downloaded" if report.downloaded else "already downloaded"
     typer.echo(
@@ -354,6 +433,7 @@ def _print_multihop_prepare(report: Any) -> None:
 
 
 def _bench_end_to_end(
+    name: str,
     loaded: AppConfig,
     config: Path,
     split: str,
@@ -364,9 +444,10 @@ def _bench_end_to_end(
     retry_of: str | None = None,
 ) -> None:
     from eval import e2e
-    from eval.benchmarks import multihop_rag
+    from eval.benchmarks import mtrag, multihop_rag
 
-    adapter = multihop_rag.adapter_for(data_dir, Path(loaded.eval.splits_dir))
+    splits = Path(loaded.eval.splits_dir)
+    adapter = (mtrag if name == mtrag.NAME else multihop_rag).adapter_for(data_dir, splits)
     say = lambda message: typer.echo(message, err=True)  # noqa: E731
     if estimate:
         guess = asyncio.run(
@@ -447,12 +528,13 @@ def bench_run(
 ) -> None:
     """Run a benchmark, write per-question outputs and append a results row."""
     from eval import runner
-    from eval.benchmarks import beir, multihop_rag
+    from eval.benchmarks import beir, mtrag, multihop_rag
 
     try:
         loaded = _config(config)
-        if name == multihop_rag.NAME:
+        if name in (multihop_rag.NAME, mtrag.NAME):
             _bench_end_to_end(
+                name,
                 loaded,
                 config,
                 split or loaded.eval.split,
@@ -492,6 +574,29 @@ def bench_run(
             f"{metric:<11} {summary.mean:.4f}  95% CI [{summary.low:.4f}, {summary.high:.4f}]"
         )
     typer.echo(f"outputs: {result.outputs_path.as_posix()}")
+
+
+@bench.command("compare")
+def bench_compare(
+    run_a: Annotated[str, typer.Argument(help="Run ID of the baseline.")],
+    run_b: Annotated[str, typer.Argument(help="Run ID to compare with it.")],
+    metric: Annotated[str, typer.Option("--metric", help="For example recall@5.")],
+    results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
+) -> None:
+    """The paired difference of two end-to-end runs (b minus a), overall and per tag."""
+    from eval.compare import compare_runs
+
+    try:
+        rows = compare_runs(results_dir, run_a, run_b, metric)
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"{metric}: {run_b} minus {run_a}")
+    for row in rows:
+        typer.echo(
+            f"{row.group:<14} {row.mean_a:.3f} -> {row.mean_b:.3f}   "
+            f"{row.diff:+.3f}  95% CI [{row.low:+.3f}, {row.high:+.3f}]  n={row.n}"
+        )
 
 
 @bench.command("report")

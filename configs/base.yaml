@@ -77,6 +77,17 @@ llm:                                 # OpenAI by default; configs/ollama.yaml fo
       cache_write_usd_per_mtok: 0.125
       output_usd_per_mtok: 0.50
 
+conversation:                        # follow-up questions inside a session (design 11.7)
+  enabled: true
+  path: data/sessions.sqlite         # SQLite; Redis comes in Phase 6
+  ttl_s: 1800                        # a session expires this long after its last turn
+  keep_turns: 20
+  history_turns: 3                   # turns read, and shown to the condenser
+  answer_turns: 2                    # of those, shown to the answer prompt
+  condense_prompt: condense_v1
+  condense_when: auto                # auto: a message that stands alone skips the model | always
+  condense_max_tokens: 100
+
 verifier: { type: none }             # none | nli | llm-judge
 cache: { type: memory }              # memory | redis (url from RAG__CACHE__URL)
 

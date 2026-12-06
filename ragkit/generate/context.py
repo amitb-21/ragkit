@@ -9,13 +9,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ragkit.generate.prompts import load_template
-from ragkit.models import Chunk, Message, ScoredChunk
+from ragkit.models import Chunk, Message, ScoredChunk, Turn
 from ragkit.ports import Tokenizer
 
 _log = logging.getLogger(__name__)
 
 _SOURCES_TAG = re.compile(r"<\s*(/?)\s*sources\s*>", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"\{(sources|question)\}")
+_CITATION_MARK = re.compile(r"\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
 
 
 @dataclass(frozen=True)
@@ -78,9 +79,23 @@ class PromptBuilder:
     def version(self) -> str:
         return self._template.version
 
-    def build(self, question: str, ranked: Sequence[ScoredChunk]) -> BuiltPrompt:
-        """``ranked`` is best first. The budget cuts from the bottom of the ranking; the best
-        chunk is always kept, so that retrieved evidence never turns into an empty context."""
+    @staticmethod
+    def _earlier(history: Sequence[Turn]) -> str:
+        """The earlier turns as context for reading the question, never as a source: their citation
+        numbers are removed, since [1] now means a different chunk."""
+        lines = ["Earlier in this conversation (context for the question, not a source):"]
+        for turn in history:
+            answer = " ".join(_CITATION_MARK.sub("", turn.answer).split())
+            lines.append(f"User: {_contain(' '.join(turn.question.split()))}")
+            lines.append(f"Assistant: {_contain(answer)}")
+        return "\n".join(lines)
+
+    def build(
+        self, question: str, ranked: Sequence[ScoredChunk], history: Sequence[Turn] = ()
+    ) -> BuiltPrompt:
+        """``history`` is shown before the question and never cited. ``ranked`` is best first;
+        the budget cuts from the bottom of the ranking, and the best chunk is always kept, so
+        that retrieved evidence never turns into an empty context."""
         candidates = ranked[: self._context_chunks]
         entries: list[str] = []
         used = 0
@@ -100,6 +115,8 @@ class PromptBuilder:
         values = {"sources": "\n".join(entries), "question": question}
         # One pass, so a brace in a source or in the question is never expanded.
         user = _PLACEHOLDER.sub(lambda match: values[match[1]], self._template.user)
+        if history:
+            user = f"{self._earlier(history)}\n\n{user}"
         return BuiltPrompt(
             messages=(Message("system", self._template.system), Message("user", user)),
             sources=tuple(candidates[: len(entries)]),

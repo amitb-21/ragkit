@@ -1,0 +1,4 @@
+{"_id": "cloud-p1", "id": "cloud-p1", "url": "", "title": "cloudctl login", "text": "Run cloudctl login with your API key to start a session."}
+{"_id": "cloud-p2", "id": "cloud-p2", "url": "", "title": "cloudctl quotas", "text": "The default cloudctl quota is ten clusters per account."}
+{"_id": "cloud-p3", "id": "cloud-p3", "url": "", "title": "Billing", "text": "Billing for clusters is charged hourly at the end of each month."}
+{"_id": "cloud-p4", "id": "cloud-p4", "url": "", "title": "Regions", "text": "Clusters can be created in three regions: east, west and north."}

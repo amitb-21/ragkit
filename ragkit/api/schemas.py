@@ -11,6 +11,12 @@ from ragkit.models import Filter
 # No "@": a collection name must not be able to name another version of an index (docs@v2).
 CollectionName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+# Until authentication (step 7.1) the caller says who it is; the session store only keeps one
+# caller's conversation from being read or extended by another.
+SESSION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+USER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$"
+SessionId = Annotated[str, StringConstraints(pattern=SESSION_PATTERN)]
+UserId = Annotated[str, StringConstraints(pattern=USER_PATTERN)]
 
 
 class _Body(BaseModel):
@@ -32,6 +38,12 @@ class AskRequest(_Body):
     collection: CollectionName | None = Field(default=None, description="Default: the config's.")
     filter: FilterBody | None = None
     stream: bool = Field(default=False, description="Server-sent events: not built yet (6.1).")
+    session_id: SessionId | None = Field(
+        default=None, description="Continue this conversation; follow-ups are condensed."
+    )
+    user_id: UserId = Field(
+        default="anonymous", description="Owner of the session, until authentication (7.1)."
+    )
 
 
 class SearchRequest(_Body):
@@ -58,6 +70,13 @@ class AskResponse(BaseModel):
     timings_ms: dict[str, float]
     usage: dict[str, float]
     trace_id: str
+
+
+class AskSessionResponse(AskResponse):
+    """The answer to a question asked inside a session."""
+
+    session_id: str
+    standalone_question: str | None = None  # the follow-up as rewritten for retrieval, if it was
 
 
 class SearchHit(BaseModel):

@@ -13,14 +13,19 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Path, Request, Response
+from fastapi import Query as QueryParam
 from fastapi.responses import JSONResponse
 
 from ragkit.api.deps import Ready, ServerState, get_state
 from ragkit.api.schemas import (
+    SESSION_PATTERN,
+    USER_PATTERN,
     AskRequest,
     AskResponse,
+    AskSessionResponse,
     CitationBody,
     Health,
     Readiness,
@@ -29,6 +34,7 @@ from ragkit.api.schemas import (
     SearchResponse,
 )
 from ragkit.config import AppConfig, load_runtime_config
+from ragkit.conversation.sessions import SessionAccessError
 from ragkit.generate.llm.base import LLMError
 from ragkit.models import Query
 from ragkit.pipeline import RAGPipeline
@@ -102,9 +108,10 @@ def create_app(*, config: AppConfig | None = None, pipeline: RAGPipeline | None 
             timings_ms={"retrieve": elapsed},
         )
 
-    @api.post("/v1/ask", response_model=AskResponse)
+    @api.post("/v1/ask", response_model=AskSessionResponse | AskResponse)
     async def ask(body: AskRequest, state: Ready) -> AskResponse:
-        """An answer with citations, or ``not_found``."""
+        """An answer with citations, or ``not_found``. With ``session_id`` it continues that
+        conversation."""
         if body.stream:
             raise HTTPException(status_code=501, detail="streaming answers arrive in step 6.1")
         query = Query(
@@ -112,17 +119,25 @@ def create_app(*, config: AppConfig | None = None, pipeline: RAGPipeline | None 
             body.collection or state.default_collection,
             body.filter.to_filter() if body.filter else None,
         )
+        if body.session_id is not None and state.pipeline.sessions is None:
+            raise HTTPException(status_code=400, detail="conversations are switched off")
         try:
-            answer = await state.pipeline.answer(query)
+            answer = await state.pipeline.answer(
+                query, session_id=body.session_id, user_id=body.user_id
+            )
+        except SessionAccessError as error:
+            raise HTTPException(
+                status_code=403, detail="that session belongs to another user"
+            ) from error
         except LLMError as error:
             _log.error("the LLM request failed: %s", error)  # the provider's words stay in the log
             raise HTTPException(
                 status_code=502, detail="the language model request failed"
             ) from error
-        return AskResponse(
-            answer=answer.text,
-            status=answer.status,
-            citations=[
+        fields: dict[str, Any] = {
+            "answer": answer.text,
+            "status": answer.status,
+            "citations": [
                 CitationBody(
                     n=c.n,
                     doc_id=c.doc_id,
@@ -134,10 +149,34 @@ def create_app(*, config: AppConfig | None = None, pipeline: RAGPipeline | None 
                 )
                 for c in answer.citations
             ],
-            timings_ms=dict(answer.timings_ms),
-            usage=dict(answer.usage),
-            trace_id=answer.trace_id,
+            "timings_ms": dict(answer.timings_ms),
+            "usage": dict(answer.usage),
+            "trace_id": answer.trace_id,
+        }
+        if body.session_id is None:
+            return AskResponse(**fields)
+        return AskSessionResponse(
+            **fields,
+            session_id=body.session_id,
+            standalone_question=answer.standalone_question or None,
         )
+
+    @api.delete("/v1/sessions/{session_id}", status_code=204)
+    async def forget(
+        session_id: Annotated[str, Path(pattern=SESSION_PATTERN)],
+        state: Ready,
+        user_id: Annotated[str, QueryParam(pattern=USER_PATTERN)] = "anonymous",
+    ) -> Response:
+        """Forget a conversation. Deleting one that does not exist is not an error."""
+        if state.pipeline.sessions is None:
+            raise HTTPException(status_code=400, detail="conversations are switched off")
+        try:
+            await state.pipeline.sessions.delete(session_id, user_id)
+        except SessionAccessError as error:
+            raise HTTPException(
+                status_code=403, detail="that session belongs to another user"
+            ) from error
+        return Response(status_code=204)
 
     return api
 

@@ -12,16 +12,23 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ragkit import registry
 from ragkit.config import AppConfig
 from ragkit.generate.citations import parse_answer
 from ragkit.generate.context import PromptBuilder, source_title
 from ragkit.generate.llm.base import MeteredCompletion
-from ragkit.models import Answer, Chunk, Citation, Completion, Query
+from ragkit.models import Answer, Chunk, Citation, Completion, Condensed, Query, Turn
 from ragkit.obs.tracing import Trace, Tracer
-from ragkit.ports import CitationVerifier, LLMClient, Reranker, Retriever
+from ragkit.ports import (
+    CitationVerifier,
+    LLMClient,
+    QuestionCondenser,
+    Reranker,
+    Retriever,
+    SessionStore,
+)
 from ragkit.tokenize import create_tokenizer
 
 _log = logging.getLogger(__name__)
@@ -59,14 +66,27 @@ def _usage(completion: Completion) -> dict[str, float]:
     return usage
 
 
-def _not_found(trace: Trace, usage: Mapping[str, float] | None = None) -> Answer:
+def _not_found(
+    trace: Trace, usage: Mapping[str, float] | None = None, standalone: str = ""
+) -> Answer:
     return Answer(
         status="not_found",
         text=NOT_FOUND_ANSWER,
         timings_ms=trace.timings_ms(),
         usage=usage or {},
         trace_id=trace.trace_id,
+        standalone_question=standalone,
     )
+
+
+def _condense_usage(condensed: Condensed) -> dict[str, float]:
+    usage: dict[str, float] = {}
+    if condensed.input_tokens or condensed.output_tokens:
+        usage["condense_input_tokens"] = condensed.input_tokens
+        usage["condense_output_tokens"] = condensed.output_tokens
+    if condensed.cost_usd is not None:
+        usage["condense_cost_usd"] = condensed.cost_usd
+    return usage
 
 
 class RAGPipeline:
@@ -82,7 +102,15 @@ class RAGPipeline:
         reranker: Reranker | None = None,
         verifier: CitationVerifier | None = None,
         tracer: Tracer | None = None,
+        sessions: SessionStore | None = None,
+        condenser: QuestionCondenser | None = None,
+        history_turns: int = 3,
+        answer_turns: int = 2,
     ) -> None:
+        self.sessions = sessions
+        self.condenser = condenser
+        self.history_turns = history_turns  # turns read from the session store
+        self.answer_turns = answer_turns  # of those, shown to the answer prompt
         self.retriever = retriever
         self.prompt = prompt
         self.llm = llm
@@ -93,9 +121,16 @@ class RAGPipeline:
 
     @classmethod
     def from_config(
-        cls, config: AppConfig, *, llm: LLMClient | None = None, tracer: Tracer | None = None
+        cls,
+        config: AppConfig,
+        *,
+        llm: LLMClient | None = None,
+        tracer: Tracer | None = None,
+        sessions: bool = True,
     ) -> RAGPipeline:
-        """The pipeline a configuration describes. ``llm`` replaces the configured client."""
+        """The pipeline a configuration describes. ``llm`` replaces the configured client;
+        ``sessions=False`` leaves out the session store (nothing is stored, no file is made) but
+        keeps rewriting, for callers that pass each question's history themselves."""
         # The composition root: the only place here that knows how adapters are built.
         from ragkit.generate.llm.factory import build_llm
         from ragkit.retrieve.factory import CollectionRetriever
@@ -117,14 +152,35 @@ class RAGPipeline:
             context_chunks=config.generation.context_chunks,
             max_answer_tokens=config.generation.max_answer_tokens,
         )
+        client = llm if llm is not None else build_llm(config.llm)
+        store: SessionStore | None = None
+        condenser: QuestionCondenser | None = None
+        talk = config.conversation
+        if talk.enabled:
+            from ragkit.conversation.condense import LLMCondenser
+            from ragkit.conversation.sessions import SQLiteSessionStore
+
+            if sessions:
+                store = SQLiteSessionStore(talk.path, ttl_s=talk.ttl_s, keep_turns=talk.keep_turns)
+            condenser = LLMCondenser(
+                client,
+                when=talk.condense_when,
+                prompt=talk.condense_prompt,
+                history_turns=talk.history_turns,
+                max_tokens=talk.condense_max_tokens,
+            )
         return cls(
             CollectionRetriever(config),
             prompt,
-            llm if llm is not None else build_llm(config.llm),
+            client,
             settings,
             reranker=reranker,
             verifier=verifier,
             tracer=tracer,
+            sessions=store,
+            condenser=condenser,
+            history_turns=talk.history_turns,
+            answer_turns=talk.answer_turns,
         )
 
     async def aclose(self) -> None:
@@ -133,21 +189,56 @@ class RAGPipeline:
         if close is not None:
             await close()
 
-    async def answer(self, query: Query) -> Answer:
+    async def answer(
+        self,
+        query: Query,
+        *,
+        session_id: str | None = None,
+        user_id: str = "anonymous",
+        history: Sequence[Turn] | None = None,
+    ) -> Answer:
+        """Answer ``query``. With ``session_id`` the session's earlier turns are read and this turn
+        is stored (another user's session raises ``SessionAccessError``); ``history`` gives earlier
+        turns directly, for a benchmark, and stores nothing. Without either the question stands
+        alone."""
+        if session_id is not None and history is not None:
+            raise ValueError("give a session_id or a history, not both")
         if not query.text.strip():
             raise ValueError("the question is empty")
+        turns: Sequence[Turn] = history if history is not None else ()
+        if session_id is not None:
+            if self.sessions is None:
+                raise ValueError("conversations are switched off (conversation.enabled)")
+            turns = await self.sessions.history(session_id, user_id, self.history_turns)
+        answer = await self._answer(query, turns)
+        if session_id is not None and self.sessions is not None:
+            cited = tuple(c.chunk_id for c in answer.citations)
+            await self.sessions.append(session_id, user_id, Turn(query.text, answer.text, cited))
+        return answer
+
+    async def _answer(self, query: Query, history: Sequence[Turn]) -> Answer:
         trace = self.tracer.trace()
+        standalone, extra = "", {}
+        question = query
+        if history and self.condenser is not None:
+            with trace.span("condense"):
+                condensed = await self.condenser.condense(history, query.text)
+            extra = _condense_usage(condensed)
+            if not condensed.skipped and condensed.text != query.text:
+                standalone = condensed.text
+                question = replace(query, text=standalone)
         with trace.span("retrieve"):
-            ranked = await self.retriever.retrieve(query, self.config.candidates)
+            ranked = await self.retriever.retrieve(question, self.config.candidates)
         if self.reranker is not None and ranked:
             with trace.span("rerank"):
                 ranked = await self.reranker.rerank(
-                    query.text, ranked, top_n=self.config.context_chunks
+                    question.text, ranked, top_n=self.config.context_chunks
                 )
         if not ranked:
-            return _not_found(trace)
+            return _not_found(trace, extra, standalone)
 
-        prompt = self.prompt.build(query.text, ranked)
+        shown = list(history)[-self.answer_turns :] if self.answer_turns > 0 else []
+        prompt = self.prompt.build(query.text, ranked, shown)
         with trace.span("generate"):
             completion = await self.llm.complete(
                 prompt.messages,
@@ -159,10 +250,10 @@ class RAGPipeline:
             raise ValueError(
                 f"the LLM sent an empty reply (finish reason: {completion.finish_reason!r})"
             )
-        usage = _usage(completion)
+        usage = {**_usage(completion), **extra}
         parsed = parse_answer(text, len(prompt.sources))
         if parsed.not_found:
-            return _not_found(trace, usage)
+            return _not_found(trace, usage, standalone)
         if completion.finish_reason == "length":
             usage["truncated"] = 1
             _log.warning("the answer was cut off at generation.max_answer_tokens")
@@ -187,4 +278,5 @@ class RAGPipeline:
             timings_ms=trace.timings_ms(),
             usage=usage,
             trace_id=trace.trace_id,
+            standalone_question=standalone,
         )

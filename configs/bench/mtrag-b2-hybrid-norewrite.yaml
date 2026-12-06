@@ -1,0 +1,4 @@
+# As mtrag-b2-hybrid.yaml, but a follow-up is retrieved as asked (the earlier turns are still shown
+# to the answer prompt): the baseline of the later-turn gap.
+extends: mtrag-b2-hybrid.yaml
+conversation: { enabled: false }

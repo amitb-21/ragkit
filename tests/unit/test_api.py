@@ -348,3 +348,86 @@ def test_a_document_removed_while_the_server_runs_is_gone_from_the_next_query(
 
         asyncio.run(remove())
         assert "remote-work.html" not in search_docs(client, "remote work approval")
+
+
+# --- sessions (design 11.7, 17.1) -------------------------------------------------------------
+
+
+def talking(tmp_path: Path, retriever: FakeRetriever, llm: FakeLLM) -> Any:
+    from ragkit.conversation.condense import LLMCondenser
+    from ragkit.conversation.sessions import SQLiteSessionStore
+
+    pipeline = build(retriever, llm)
+    pipeline.sessions = SQLiteSessionStore(tmp_path / "sessions.sqlite", ttl_s=600)
+    pipeline.condenser = LLMCondenser(llm, when="always")
+    return create_app(config=AppConfig(), pipeline=pipeline)
+
+
+def test_a_follow_up_in_a_session_is_retrieved_with_its_standalone_question(
+    tmp_path: Path, retriever: FakeRetriever
+) -> None:
+    llm = FakeLLM(["Five days [1].", "Do interns get sick leave?", "Three days [1]."])
+    with TestClient(talking(tmp_path, retriever, llm)) as client:
+        wait_ready(client)
+        first = client.post("/v1/ask", json={"question": "Sick leave?", "session_id": "s1"})
+        second = client.post(
+            "/v1/ask", json={"question": "What about interns?", "session_id": "s1"}
+        )
+    assert first.status_code == second.status_code == 200
+    assert first.json()["session_id"] == "s1" and first.json()["standalone_question"] is None
+    assert second.json()["standalone_question"] == "Do interns get sick leave?"
+    assert [q.text for q in retriever.queries] == ["Sick leave?", "Do interns get sick leave?"]
+
+
+def test_an_ask_without_a_session_keeps_the_original_response_shape(
+    tmp_path: Path, retriever: FakeRetriever
+) -> None:
+    with TestClient(talking(tmp_path, retriever, FakeLLM(default="Fine [1]."))) as client:
+        wait_ready(client)
+        body = client.post("/v1/ask", json={"question": "Sick leave?"}).json()
+    assert set(body) == {"answer", "status", "citations", "timings_ms", "usage", "trace_id"}
+
+
+def test_another_users_session_is_forbidden_and_nothing_is_asked(
+    tmp_path: Path, retriever: FakeRetriever
+) -> None:
+    llm = FakeLLM(default="Five days [1].")
+    with TestClient(talking(tmp_path, retriever, llm)) as client:
+        wait_ready(client)
+        ask = {"question": "Sick leave?", "session_id": "s1", "user_id": "ann"}
+        assert client.post("/v1/ask", json=ask).status_code == 200
+        calls = len(llm.calls)
+        taken = client.post("/v1/ask", json={**ask, "user_id": "bob"})
+        assert taken.status_code == 403
+        assert "ann" not in taken.text and len(llm.calls) == calls
+        assert client.delete("/v1/sessions/s1", params={"user_id": "bob"}).status_code == 403
+
+
+def test_deleting_a_session_forgets_the_conversation(
+    tmp_path: Path, retriever: FakeRetriever
+) -> None:
+    llm = FakeLLM(["Five days [1].", "Three days [1]."])
+    with TestClient(talking(tmp_path, retriever, llm)) as client:
+        wait_ready(client)
+        ask = {"question": "Sick leave?", "session_id": "s1"}
+        client.post("/v1/ask", json=ask)
+        assert client.delete("/v1/sessions/s1").status_code == 204
+        client.post("/v1/ask", json={**ask, "question": "What about interns?"})
+        assert client.delete("/v1/sessions/never-existed").status_code == 204
+    # after the delete the second question had no history, so it was not condensed
+    assert len(llm.calls) == 2 and [q.text for q in retriever.queries] == [
+        "Sick leave?",
+        "What about interns?",
+    ]
+
+
+@pytest.mark.parametrize("session_id", ["", "has space", "../etc", "a" * 65])
+def test_a_bad_session_id_is_a_validation_error(client: TestClient, session_id: str) -> None:
+    done = client.post("/v1/ask", json={"question": "x y", "session_id": session_id})
+    assert done.status_code == 422
+
+
+def test_sessions_need_a_session_store(client: TestClient) -> None:
+    done = client.post("/v1/ask", json={"question": "Sick leave?", "session_id": "s1"})
+    assert done.status_code == 400 and "switched off" in done.json()["detail"]
+    assert client.delete("/v1/sessions/s1").status_code == 400

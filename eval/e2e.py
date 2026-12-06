@@ -28,13 +28,14 @@ from eval.stats import bootstrap_ci
 from ragkit.config import AppConfig
 from ragkit.generate.llm.base import BaseLLMClient, LLMError, Usage
 from ragkit.generate.llm.factory import build_llm
-from ragkit.models import Answer, Document, Query, ScoredChunk
+from ragkit.models import Answer, Document, Query, ScoredChunk, Turn
 from ragkit.pipeline import RAGPipeline
 from ragkit.ports import LLMClient, Retriever
 from ragkit.tokenize import create_tokenizer
 
 TOKEN_MARGIN = 1.3  # our tokenizer's count is not the provider's: leave room in an estimate
 SHOWN = 10  # retrieved chunks written to the outputs
+CONDENSE_PROMPT_TOKENS = 150  # the condensing prompt's own text, in an estimate
 # A refusal that asking again cannot fix: stop the run instead of paying for every question.
 FATAL_STATUSES = frozenset({400, 401, 403, 404})
 
@@ -42,6 +43,10 @@ Progress = Callable[[str], None]
 
 
 class EndToEndAdapter(Protocol):
+    """A benchmark that can be answered end to end. One that has several corpora also offers
+    ``domains()``, ``documents_of(domain)`` and ``domain_of(item)`` (a collection per domain is
+    then indexed), and one with conversations offers ``history(item)``: the earlier turns."""
+
     name: str
 
     def documents(self) -> Iterable[Document]: ...
@@ -53,6 +58,32 @@ class EndToEndAdapter(Protocol):
     def score_retrieval(
         self, item: EvalItem, retrieved: Sequence[ScoredChunk]
     ) -> dict[str, float]: ...
+
+
+class _DomainView:
+    """One corpus of an adapter with several, as an adapter of its own (its name keys the index)."""
+
+    def __init__(self, adapter: Any, domain: str) -> None:
+        self._adapter = adapter
+        self._domain = domain
+        self.name = f"{adapter.name}-{domain}"
+
+    def documents(self) -> Iterable[Document]:
+        documents: Iterable[Document] = self._adapter.documents_of(self._domain)
+        return documents
+
+    def items(self, split: str) -> Iterable[EvalItem]:
+        items: Iterable[EvalItem] = self._adapter.items(split)
+        return items
+
+    def score(self, item: EvalItem, answer: Answer) -> dict[str, float]:
+        scores: dict[str, float] = self._adapter.score(item, answer)
+        return scores
+
+
+def _history(adapter: EndToEndAdapter, item: EvalItem) -> list[Turn] | None:
+    history = getattr(adapter, "history", None)
+    return None if history is None else list(history(item))
 
 
 @dataclass(frozen=True)
@@ -91,12 +122,17 @@ class _Recorder:
 @dataclass
 class _Setup:
     items: list[EvalItem]
-    collection: str
+    collections: dict[str, str]  # domain ("" if the benchmark has one corpus) to collection
+    adapter: EndToEndAdapter
     pipeline: RAGPipeline
     recorder: _Recorder
     index_built: bool
     models: dict[str, str]
     stopped: bool = False
+
+    def collection_of(self, item: EvalItem) -> str:
+        domain_of = getattr(self.adapter, "domain_of", None)
+        return self.collections["" if domain_of is None else domain_of(item)]
 
 
 def _check(config: AppConfig, split: str) -> None:
@@ -136,13 +172,27 @@ async def _setup(
     items = _selected(adapter, split, limit)
     if only is not None:
         items = [item for item in items if item.id in only]
-    _, embedder, index, built = await dense_index(adapter, config, progress)
-    collection = index.removesuffix(f"@{config.index_version}")
-    pipeline = RAGPipeline.from_config(config, llm=llm)
+    collections: dict[str, str] = {}
+    built = False
+    embedder_id = ""
+    domain_of = getattr(adapter, "domain_of", None)
+    if domain_of is None:
+        _, embedder, index, built = await dense_index(adapter, config, progress)
+        collections[""] = index.removesuffix(f"@{config.index_version}")
+        embedder_id = embedder.model_id
+    else:
+        for domain in sorted({domain_of(item) for item in items}):
+            progress(f"corpus {domain}")
+            view = _DomainView(adapter, domain)
+            _, embedder, index, made = await dense_index(view, config, progress)
+            collections[domain] = index.removesuffix(f"@{config.index_version}")
+            built, embedder_id = built or made, embedder.model_id
+    # A benchmark gives each task its history, so no session store is made or written.
+    pipeline = RAGPipeline.from_config(config, llm=llm, sessions=False)
     recorder = _Recorder(pipeline.retriever)
     pipeline.retriever = recorder
-    models = {"embedder": embedder.model_id, "llm": pipeline.llm.model_id}
-    return _Setup(items, collection, pipeline, recorder, built, models)
+    models = {"embedder": embedder_id, "llm": pipeline.llm.model_id}
+    return _Setup(items, collections, adapter, pipeline, recorder, built, models)
 
 
 def _price(config: AppConfig, input_tokens: int, output_tokens: int) -> float | None:
@@ -169,20 +219,30 @@ async def estimate_cost(
     tokenizer = create_tokenizer(config.chunker.tokenizer)
     gate = asyncio.Semaphore(concurrency)
 
-    async def prompt_tokens(item: EvalItem) -> int:
+    async def prompt_tokens(item: EvalItem) -> tuple[int, bool]:
+        history = _history(adapter, item) or []
         async with gate:
+            # The question as asked: a rewrite would need the LLM, so the prompt is sized with it.
             found = await setup.pipeline.retriever.retrieve(
-                Query(item.question, setup.collection), config.retrieval.candidates
+                Query(item.question, setup.collection_of(item)), config.retrieval.candidates
             )
-        built = setup.pipeline.prompt.build(item.question, found)
-        return sum(tokenizer.count(message.content) for message in built.messages)
+        shown = history[-setup.pipeline.answer_turns :] if setup.pipeline.answer_turns else []
+        built = setup.pipeline.prompt.build(item.question, found, shown)
+        tokens = sum(tokenizer.count(message.content) for message in built.messages)
+        condenses = bool(history) and setup.pipeline.condenser is not None
+        if condenses:
+            earlier = history[-setup.pipeline.history_turns :]
+            text = "\n".join(f"User: {t.question}\nAssistant: {t.answer}" for t in earlier)
+            tokens += CONDENSE_PROMPT_TOKENS + tokenizer.count(f"{text}\n{item.question}")
+        return tokens, condenses
 
     try:
         counted = await asyncio.gather(*(prompt_tokens(item) for item in setup.items))
     finally:
         await setup.pipeline.aclose()
-    input_tokens = math.ceil(sum(counted) * TOKEN_MARGIN)
+    input_tokens = math.ceil(sum(tokens for tokens, _ in counted) * TOKEN_MARGIN)
     output_tokens = len(setup.items) * config.generation.max_answer_tokens
+    output_tokens += sum(c for _, c in counted) * config.conversation.condense_max_tokens
     return Estimate(
         len(setup.items), input_tokens, output_tokens, _price(config, input_tokens, output_tokens)
     )
@@ -199,8 +259,10 @@ async def _answer_one(
         "id": item.id,
         "split": item.split,
         "type": item.tags[0] if item.tags else "",
+        "tags": list(item.tags),
         "question": item.question,
         "gold": item.answer,
+        "standalone": "",
         "answer": None,
         "status": None,
         "citations": [],
@@ -217,7 +279,10 @@ async def _answer_one(
             raise asyncio.CancelledError
         setup.recorder.last.set([])
         try:
-            answer = await setup.pipeline.answer(Query(item.question, setup.collection))
+            answer = await setup.pipeline.answer(
+                Query(item.question, setup.collection_of(item)),
+                history=_history(setup.adapter, item),
+            )
         except LLMError as error:
             if error.status in FATAL_STATUSES:
                 setup.stopped = True
@@ -233,11 +298,24 @@ async def _answer_one(
         retrieved=_retrieved(retrieved),
         metrics={**adapter.score(item, answer), **adapter.score_retrieval(item, retrieved)},
         timings_ms=dict(answer.timings_ms),
-        input_tokens=int(answer.usage.get("input_tokens", 0)),
-        output_tokens=int(answer.usage.get("output_tokens", 0)),
-        cost_usd=answer.usage.get("cost_usd"),
+        standalone=answer.standalone_question,
+        input_tokens=int(
+            answer.usage.get("input_tokens", 0) + answer.usage.get("condense_input_tokens", 0)
+        ),
+        output_tokens=int(
+            answer.usage.get("output_tokens", 0) + answer.usage.get("condense_output_tokens", 0)
+        ),
+        cost_usd=_cost(answer.usage),
     )
     return line
+
+
+def _cost(usage: Any) -> float | None:
+    """The answer's cost with the cost of rewriting the question; unknown if either part is."""
+    parts = [usage.get("cost_usd")]
+    if "condense_input_tokens" in usage:
+        parts.append(usage.get("condense_cost_usd"))
+    return None if any(part is None for part in parts) else float(sum(parts))
 
 
 def _retrieved(chunks: Sequence[ScoredChunk]) -> list[dict[str, Any]]:
@@ -248,10 +326,11 @@ def _retrieved(chunks: Sequence[ScoredChunk]) -> list[dict[str, Any]]:
 
 
 def _summaries(lines: Sequence[dict[str, Any]]) -> dict[str, MetricSummary]:
-    """Each metric over the questions that have it, overall and per question type."""
+    """Each metric over the questions that have it, overall and for each tag of the questions
+    (a question type, a domain, first or later turn)."""
     scored = [line for line in lines if line["metrics"]]
     names = list(dict.fromkeys(name for line in scored for name in line["metrics"]))
-    kinds = list(dict.fromkeys(line["type"] for line in scored if line["type"]))
+    kinds = list(dict.fromkeys(tag for line in scored for tag in line.get("tags", ())))
     summaries: dict[str, MetricSummary] = {}
     for name in names:
         values = [line["metrics"][name] for line in scored if name in line["metrics"]]
@@ -261,7 +340,7 @@ def _summaries(lines: Sequence[dict[str, Any]]) -> dict[str, MetricSummary]:
             part = [
                 line["metrics"][name]
                 for line in scored
-                if line["type"] == kind and name in line["metrics"]
+                if kind in line.get("tags", ()) and name in line["metrics"]
             ]
             if part:
                 summaries[f"{name}/{kind}"] = bootstrap_ci(part)

@@ -146,6 +146,7 @@ def test_new_types_have_the_agreed_fields() -> None:
         "timings_ms",
         "usage",
         "trace_id",
+        "standalone_question",
     ]
 
 

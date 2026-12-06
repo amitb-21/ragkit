@@ -741,3 +741,24 @@ document differ, the implementation plan wins.
 - Consequence: the Windows CI runner now downloads the CUDA wheel (2.1 GB, against 127 MB) and runs
   on its CPU. The configuration hash of every config changed with the device default, so rows made
   before this change cannot be continued with `--retry-failed`.
+
+### D88. Conversations: a rewriting step in front of retrieval, one history per session
+- **Decision:** a follow-up is rewritten into a standalone question by one short LLM call
+  (`condense_v1`, `conversation.condense_when`: `auto` skips a message that already reads as
+  standalone, `always` rewrites every turn with history); retrieval uses the rewrite, the answer
+  prompt sees the last two turns marked "not a source", and only chunks retrieved in the current turn
+  can be cited. If the rewrite is empty or over 120 words the original message is used.
+  `QuestionCondenser.condense` returns a `Condensed` (text, skipped, cached, tokens, cost) rather than
+  the bare string the design shows, so the cost of rewriting reaches the usage totals.
+- Sessions live in SQLite (`ragkit/conversation/sessions.py`), expire after `ttl_s` (30 min) and keep
+  `keep_turns` (20). A session belongs to the `user_id` that made it (default `anonymous`; the CLI
+  uses `local`); another user's ID is refused (403). `user_id` is a request field until step 7.1
+  replaces it with the authenticated user. `DELETE /v1/sessions/{id}` is idempotent.
+
+### D89. MTRAG scoring and split
+- Unanswerable tasks are scored by abstaining, not by the benchmark's text metrics; CONVERSATIONAL
+  tasks count as answerable; BERTScore-based and judge metrics are not computed (decision: algorithmic
+  only, no extra judge calls). History for a task is the reference turns, so a run does not depend on
+  its own earlier answers. The split is of whole conversations, stratified by domain, frozen in
+  `eval/splits/mtrag.json`; each corpus has its own index (built once, cached).
+- A benchmark run passes each task's history itself and makes no session store.

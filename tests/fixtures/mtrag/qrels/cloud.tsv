@@ -1,0 +1,7 @@
+query-id	corpus-id	score
+cloudconv0<::>1	cloud-p1	1
+cloudconv0<::>2	cloud-p1	1
+cloudconv0<::>2	cloud-p3	1
+cloudconv1<::>1	cloud-p2	1
+cloudconv1<::>2	cloud-p2	1
+cloudconv1<::>2	cloud-p3	1
