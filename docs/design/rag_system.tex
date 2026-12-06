@@ -1794,14 +1794,30 @@ class SessionStore(Protocol):
     async def append(self, session_id: str, user_id: str, turn: Turn) -> None: ...
     async def delete(self, session_id: str, user_id: str) -> None: ...
 
+@dataclass(frozen=True)
+class Condensed:
+    question: str            # standalone question used for retrieval
+    rewritten: bool          # False when the message already stood alone (no LLM call)
+    usage: Usage | None      # rewriting tokens and cost, added to the answer's totals
+
 class QuestionCondenser(Protocol):
-    async def condense(self, history: Sequence[Turn], message: str) -> str: ...
+    async def condense(self, history: Sequence[Turn], message: str) -> Condensed: ...
 \end{lstlisting}
 
 \textbf{Options to compare on MTRAG} (Section~\ref{sec:benchmarks}): no rewriting (baseline);
 LLM rewriting; rewriting plus re-using the previous turn's cited chunks as extra candidates.
 Report retrieval and answer quality separately for first turns and later turns, because the
 average hides the drop.
+
+\textbf{Behaviour.} Sessions live in SQLite with a 30-minute expiry; another user's session ID is
+refused (403); until authentication (Step 7.1), \code{user\_id} is an optional request field. An
+empty or overlong rewrite falls back to the original message. Earlier turns appear in the prompt
+marked ``not a source'', and only chunks retrieved this turn can be cited.
+
+\textbf{Known failure: the rewriter can add details.} It can pull a detail from the history that
+the user did not ask about (``whistleblower protection'' became ``\ldots at the Attorney General's
+press conference''). A check that every content word of the rewrite appears in the message or
+the history catches this; it is an improvement-cycle candidate, measured on MTRAG.
 
 \textbf{Limits:} only short-term, in-session memory. Nothing is remembered across sessions, and
 sessions expire. Clarifying questions back to the user (``which leave policy do you mean?'') are a
