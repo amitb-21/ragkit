@@ -7,7 +7,6 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "filelock>=3.12",
     "sentence-transformers>=3.0",
-    "torch>=2.4",
     "numpy>=2.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
@@ -26,6 +25,7 @@ server = ["fastapi>=0.115", "uvicorn>=0.30", "sse-starlette>=2.1"]
 faiss = ["faiss-cpu>=1.8"]
 pgvector = ["psycopg[binary]>=3.2", "pgvector>=0.3"]
 redis = ["redis>=5.0"]
+cuda = ["torch>=2.4"]  # only changes where torch comes from, see [tool.uv.sources]
 eval = [
     "datasets>=3.0",
     "huggingface-hub>=0.26",
@@ -38,6 +38,7 @@ connectors = ["httpx>=0.27", "selectolax>=0.3", "cryptography>=43", "playwright>
 ragkit = "ragkit.cli:app"
 
 [dependency-groups]
+cpu = ["torch>=2.4"]  # torch itself, so that the cuda extra can replace it
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
@@ -55,15 +56,22 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# torch comes from a PyTorch index chosen by platform: the CUDA 13.2 build on Windows (the
-# development machine has an NVIDIA GPU; the build needs a driver with CUDA 13.2 or later), the CPU
-# build everywhere else, so CI on Linux and a fresh clone there download no CUDA wheels. Only torch
-# is taken from these indexes. `embedder.device: auto` uses the GPU where torch can see one.
+# torch is the CPU build by default on every platform (on Linux and Windows from the PyTorch CPU
+# index, so CI and a fresh clone download no CUDA wheels; on macOS PyPI's build is CPU already).
+# The `cuda` extra switches it to the CUDA 13.2 build on Windows, for a machine with an NVIDIA GPU
+# (needs a driver with CUDA 13.2 or later): `uv sync --all-extras --no-group cpu`. uv cannot make
+# "cpu unless cuda" with one command, so CPU torch is the default group `cpu` and the extra
+# conflicts with it. `embedder.device: auto` uses the GPU wherever torch can see one. Only torch is taken from these indexes. Everyone else syncs with
+# `--all-extras --no-extra cuda`, since plain `--all-extras` would turn the extra on.
 [tool.uv.sources]
 torch = [
-    { index = "pytorch-cu132", marker = "sys_platform == 'win32'" },
-    { index = "pytorch-cpu", marker = "sys_platform != 'win32'" },
+    { index = "pytorch-cu132", extra = "cuda", marker = "sys_platform == 'win32'" },
+    { index = "pytorch-cpu", group = "cpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
+
+[tool.uv]
+default-groups = ["dev", "cpu"]
+conflicts = [[{ group = "cpu" }, { extra = "cuda" }]]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

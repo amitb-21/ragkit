@@ -8,7 +8,8 @@ harness and public-benchmark testing.
 ## Development
 
 ```
-uv sync --all-extras
+uv sync --all-extras --no-extra cuda   # CPU torch; on a machine with an NVIDIA GPU use
+                                        # `uv sync --all-extras --no-group cpu` for CUDA torch
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy ragkit

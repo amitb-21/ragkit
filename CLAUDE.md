@@ -50,9 +50,11 @@ All five must pass. Never mark a step done with a failing or skipped test.
 ## Environment
 
 - Python 3.12 via `uv` (newer Python versions may lack wheels for PyTorch and FAISS).
-- `uv sync --all-extras` installs everything; extras: `server`, `faiss`, `pgvector`, `redis`, `eval`, `connectors`.
-- torch is the CUDA 13.2 build on Windows and the CPU build on Linux and macOS (`pyproject.toml`);
-  `embedder.device: auto` uses the GPU when torch sees one.
+- `uv sync --all-extras --no-extra cuda` installs everything with CPU torch (what CI uses); extras: `server`,
+  `faiss`, `pgvector`, `redis`, `eval`, `connectors`. Plain `--all-extras` fails: it turns on `cuda`.
+- torch is the CPU build everywhere by default. For a Windows machine with an NVIDIA GPU,
+  `uv sync --all-extras --no-group cpu` installs the CUDA 13.2 build instead (`cuda` extra, needs a
+  driver with CUDA 13.2). `embedder.device: auto` uses the GPU when torch sees one.
 - Local LLM for development: Ollama (OpenAI-compatible endpoint at `http://localhost:11434/v1`).
 
 ## Layout

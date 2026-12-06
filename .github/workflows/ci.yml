@@ -17,7 +17,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --all-extras
+      - run: uv sync --all-extras --no-extra cuda
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy ragkit

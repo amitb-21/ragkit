@@ -54,7 +54,8 @@ def build_vector_store(
     except ImportError as error:
         if section.type == "faiss":
             raise ValueError(
-                "the faiss vector store needs the 'faiss' extra: uv sync --all-extras"
+                "the faiss vector store needs the 'faiss' extra: "
+                "uv sync --all-extras --no-extra cuda"
             ) from error
     extra: dict[str, Any] = {"recover": True} if recover else {}
     if meta is not None:
