@@ -184,7 +184,7 @@ for multi-hop questions; a prompt that allows a best-effort Yes/No when some sou
 
 Config `mtrag-b2-hybrid` (BM25 + dense fused with RRF, no reranker, 5 passages of context,
 `gpt-6-luna`), all four corpora (clapnq, cloud, fiqa, govt; 366k passages), the **full `dev` split**:
-33 whole conversations, 251 tasks (29 first turns, 222 later turns; 15 unanswerable).
+33 whole conversations, 251 tasks (33 first turns, 218 later turns; 15 unanswerable).
 `mtrag-b2-hybrid-norewrite` is the same with `conversation.enabled: false`: a follow-up is retrieved
 as typed, though the answer prompt still sees the two earlier turns. History is the benchmark's
 reference turns, not our own earlier answers. Rows: no rewriting `20261206T132828181068`, rewriting
@@ -205,7 +205,7 @@ reference turns, not our own earlier answers. Rows: no rewriting `20261206T13282
 | Abstains on unanswerable | all | 0.800 | 0.600 | -0.200 [-0.533, +0.133] | 15 |
 
 **The later-turn gap.** Without rewriting a follow-up retrieves at 0.282 Recall@5 against 0.595 for
-a first turn (a gap of 0.31). Rewriting lifts later turns by 0.05 and leaves **about 84% of the gap**
+a first turn (a gap of 0.31). Rewriting lifts later turns by 0.05 and leaves **about 83% of the gap**
 (0.334 against 0.595). The Recall@5 gain is only just significant (interval from +0.003); the gains
 in nDCG@5, ROUGE-L and false abstention are clearer. First turns are untouched by construction
 (the rewriter is skipped when there is no history). Rewriting costs one extra short call per
@@ -226,6 +226,6 @@ vitamin C research involving guinea pigs" (right, recall 1.0); "What about HIV p
 "Did the HIV pandemic kill many people?" (right); "What items should I keep?" gained "in the
 sheltered rooms designated for use" (right). Failure: "how can I protect myself if I am the
 whistleblower" became "...at the Office of the New York State Attorney General press conference",
-pulling an irrelevant detail out of the history into the query. Even with rewriting, 33% of later
-turns have no evidence in the top 5; retrieval quality, not rewriting, is now the limit, which is
-what the reranker, diversity and query decomposition of the next steps address.
+pulling an irrelevant detail out of the history into the query. Later-turn Recall@5 is still
+0.334 with rewriting, so retrieval quality, not rewriting, is now the main limit; the reranker is the
+next step.
