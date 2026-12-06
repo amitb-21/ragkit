@@ -1,0 +1,304 @@
+[
+ {
+  "query": "Which company is buying Harbor Labs, according to the Verge?",
+  "answer": "Acme Corp",
+  "question_type": "inference_query",
+  "evidence_list": [
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   },
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Analysts expect the deal to close in March."
+   }
+  ]
+ },
+ {
+  "query": "Which firm warned that the Acme purchase would hurt competition?",
+  "answer": "Zenith Systems",
+  "question_type": "inference_query",
+  "evidence_list": [
+   {
+    "title": "Rivals question the merger",
+    "author": null,
+    "url": "https://example.test/rivals",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-10-05T15:00:00+00:00",
+    "fact": "Zenith Systems said the Acme purchase would hurt competition."
+   },
+   {
+    "title": "Rivals question the merger",
+    "author": null,
+    "url": "https://example.test/rivals",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-10-05T15:00:00+00:00",
+    "fact": "Regulators have asked both firms for documents."
+   }
+  ]
+ },
+ {
+  "query": "Which company reported revenue of two billion dollars and is also buying Harbor Labs?",
+  "answer": "Acme Corp",
+  "question_type": "inference_query",
+  "evidence_list": [
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Acme Corp reported quarterly revenue of two billion dollars."
+   },
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   }
+  ]
+ },
+ {
+  "query": "Whose shares rose after the report that also announced a purchase of Harbor Labs?",
+  "answer": "Acme Corp",
+  "question_type": "inference_query",
+  "evidence_list": [
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Shares rose four percent after the report."
+   },
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   },
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Acme Corp reported quarterly revenue of two billion dollars."
+   }
+  ]
+ },
+ {
+  "query": "Did The Verge and TechCrunch both report on Acme Corp?",
+  "answer": "Yes",
+  "question_type": "comparison_query",
+  "evidence_list": [
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   },
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Acme Corp reported quarterly revenue of two billion dollars."
+   }
+  ]
+ },
+ {
+  "query": "Does the Verge article on rivals agree with the Verge article on the deal about regulators?",
+  "answer": "no",
+  "question_type": "comparison_query",
+  "evidence_list": [
+   {
+    "title": "Rivals question the merger",
+    "author": null,
+    "url": "https://example.test/rivals",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-10-05T15:00:00+00:00",
+    "fact": "Zenith Systems said the Acme purchase would hurt competition."
+   },
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Analysts expect the deal to close in March."
+   }
+  ]
+ },
+ {
+  "query": "Did both articles mention Acme Corp?",
+  "answer": "Yes",
+  "question_type": "comparison_query",
+  "evidence_list": [
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   },
+   {
+    "title": "Rivals question the merger",
+    "author": null,
+    "url": "https://example.test/rivals",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-10-05T15:00:00+00:00",
+    "fact": "Zenith Systems said the Acme purchase would hurt competition."
+   }
+  ]
+ },
+ {
+  "query": "Is the revenue report consistent with the shares rising?",
+  "answer": "Yes",
+  "question_type": "comparison_query",
+  "evidence_list": [
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Acme Corp reported quarterly revenue of two billion dollars."
+   },
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Shares rose four percent after the report."
+   }
+  ]
+ },
+ {
+  "query": "Was the Harbor deal reported before the earnings report?",
+  "answer": "Yes",
+  "question_type": "temporal_query",
+  "evidence_list": [
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   },
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Acme Corp reported quarterly revenue of two billion dollars."
+   }
+  ]
+ },
+ {
+  "query": "Was the regatta report published before the Zenith statement?",
+  "answer": "no",
+  "question_type": "temporal_query",
+  "evidence_list": [
+   {
+    "title": "A quiet week for sailing",
+    "author": null,
+    "url": "https://example.test/sailing",
+    "source": "Sporting News",
+    "category": "sports",
+    "published_at": "2023-11-01T08:00:00+00:00",
+    "fact": "The regatta ended on Sunday with no records broken."
+   },
+   {
+    "title": "Rivals question the merger",
+    "author": null,
+    "url": "https://example.test/rivals",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-10-05T15:00:00+00:00",
+    "fact": "Zenith Systems said the Acme purchase would hurt competition."
+   }
+  ]
+ },
+ {
+  "query": "Did the earnings report come after the deal announcement?",
+  "answer": "Yes",
+  "question_type": "temporal_query",
+  "evidence_list": [
+   {
+    "title": "Acme earnings beat forecasts",
+    "author": null,
+    "url": "https://example.test/earnings",
+    "source": "TechCrunch",
+    "category": "business",
+    "published_at": "2023-10-02T09:30:00+00:00",
+    "fact": "Acme Corp reported quarterly revenue of two billion dollars."
+   },
+   {
+    "title": "Harbor deal announced",
+    "author": null,
+    "url": "https://example.test/harbor",
+    "source": "The Verge",
+    "category": "technology",
+    "published_at": "2023-09-28T12:00:00+00:00",
+    "fact": "Acme Corp announced a deal to buy Harbor Labs."
+   }
+  ]
+ },
+ {
+  "query": "What is the capital of Atlantis?",
+  "answer": "Insufficient information.",
+  "question_type": "null_query",
+  "evidence_list": []
+ },
+ {
+  "query": "Who won the 1987 chess final in Mars?",
+  "answer": "Insufficient information.",
+  "question_type": "null_query",
+  "evidence_list": []
+ },
+ {
+  "query": "How tall is the tallest unicorn?",
+  "answer": "Insufficient information.",
+  "question_type": "null_query",
+  "evidence_list": []
+ }
+]

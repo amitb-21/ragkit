@@ -1,0 +1,38 @@
+[
+ {
+  "title": "Harbor deal announced",
+  "author": null,
+  "source": "The Verge",
+  "published_at": "2023-09-28T12:00:00+00:00",
+  "category": "technology",
+  "url": "https://example.test/harbor",
+  "body": "Acme Corp announced a deal to buy Harbor Labs. The price was not disclosed.\nHarbor Labs makes sensors for ships. Analysts expect the deal to close in March."
+ },
+ {
+  "title": "Acme earnings beat forecasts",
+  "author": null,
+  "source": "TechCrunch",
+  "published_at": "2023-10-02T09:30:00+00:00",
+  "category": "business",
+  "url": "https://example.test/earnings",
+  "body": "Acme Corp reported quarterly revenue of two billion dollars. Shares rose four percent after the report.\nThe chief executive credited demand for ocean sensors."
+ },
+ {
+  "title": "Rivals question the merger",
+  "author": null,
+  "source": "The Verge",
+  "published_at": "2023-10-05T15:00:00+00:00",
+  "category": "technology",
+  "url": "https://example.test/rivals",
+  "body": "Zenith Systems said the Acme purchase would hurt competition. Regulators have asked both firms for documents."
+ },
+ {
+  "title": "A quiet week for sailing",
+  "author": null,
+  "source": "Sporting News",
+  "published_at": "2023-11-01T08:00:00+00:00",
+  "category": "sports",
+  "url": "https://example.test/sailing",
+  "body": "The regatta ended on Sunday with no records broken. Crowds were smaller than last year."
+ }
+]

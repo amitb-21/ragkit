@@ -1,0 +1,7 @@
+# MultiHop-RAG end to end (design 15.1, plan step 3.5): BM25 and dense fused with RRF, then the
+# short-answer prompt, because the benchmark's scorer compares the answer with a word or entity.
+# Named mh-b2 rather than b2-hybrid so that `bench report` does not mix its rows with the BEIR ladder.
+extends: ../base.yaml
+chunker: { type: fixed, max_tokens: 256, overlap_tokens: 32 }
+retrieval: { sources: [bm25, dense], per_source_k: 50, candidates: 40 }
+generation: { prompt: answer_short_v1, context_chunks: 6, context_max_tokens: 3000, max_answer_tokens: 100 }

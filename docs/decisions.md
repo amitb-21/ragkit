@@ -686,3 +686,32 @@ document differ, the implementation plan wins.
   another version of the index. `k` is 1 to 200. `stream: true` answers 501 until step 6.1.
 - An LLM failure is a 502 whose body does not repeat the provider's message (it is logged).
 - Search answers with the chunks and scores as the pipeline's retriever returns them.
+
+### D84. MultiHop-RAG scoring follows the benchmark's own code
+- **Decision:** `accuracy` is the benchmark's rule (`qa_evaluate.py`): after lowercasing, a prediction
+  is correct if it shares one whitespace-separated word with the gold answer; null questions use the
+  same rule. Retrieval (`retrieval_evaluate.py`) is Hits@10, Hits@4, MAP@10 and MRR@10: the first ten
+  chunks, a hit when a chunk contains a gold fact (spaces and newlines removed), over questions with
+  evidence. Tests compare our functions with a copy of the official ones on random input.
+- The rule is lenient ("Sam Altman" is right for "Sam Bankman-Fried"), so `strict_accuracy` (the whole
+  gold answer as whole words, citation markers ignored) is recorded beside it; in the dev run the two
+  differ by 0.6 points. Both are reported.
+- The system's NOT_FOUND is scored as the benchmark's "Insufficient Information", since our fixed
+  abstention text would never share a word with the gold. Null questions also get `null_abstained`;
+  others get `false_abstention`.
+- The official code states no licence; only its two small scoring rules are reproduced, in tests.
+
+### D85. End-to-end benchmark runs
+- **Decision:** `eval/e2e.py` runs each question through `RAGPipeline` over the persistent index
+  (built once, reused), writes `outputs.jsonl` per question as it finishes, and appends the summary
+  row last. `--limit N` takes a stable sample (SHA-256 of `limit:id`, so 50 is inside 100) and names
+  the run `<config>-limitN`. `--estimate` prices the real prompts without calling the LLM: every
+  input token as a cache write, times 1.3 for tokenizer differences, plus the full output allowance;
+  actual cost was 66% (limit 50) and 61% (dev) of that ceiling.
+- A 400, 401, 403 or 404 from the LLM stops the run (no row); other LLM failures are recorded and
+  left out of the scores, and counted in the report.
+- The dev/test split is stratified by question type (30% of each, SHA-256).
+- Deviations from the plan: config `configs/bench/mh-b2-hybrid.yaml` (not `b2-hybrid.yaml`, which is
+  the BEIR retrieval ladder), a short-answer prompt `answer_short_v1` (the scorer compares a word or
+  entity), and each chunk's title carries the article's source and date, which comparison and
+  temporal questions refer to.

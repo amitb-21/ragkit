@@ -132,7 +132,7 @@ async def _keyword_index(
     return keyword
 
 
-async def _dense_index(
+async def dense_index(
     adapter: BenchmarkAdapter, config: AppConfig, progress: Progress
 ) -> tuple[VectorStore, Embedder, str, bool]:
     """Build or reuse the vector index; returns the store, the embedder, the index name and
@@ -231,7 +231,7 @@ async def _answer(item: EvalItem, search: Search, limit: asyncio.Semaphore) -> d
     }
 
 
-def _new_run(results_dir: Path, stem: str) -> tuple[str, Path]:
+def new_run(results_dir: Path, stem: str) -> tuple[str, Path]:
     """A run ID nothing has used, and its new directory. Two runs can share a clock reading (on
     Windows the clock moves in steps of several milliseconds), so a number is added if needed."""
     run_id, number = stem, 1
@@ -287,7 +287,7 @@ async def run_benchmark(
     store: VectorStore | None = None
     embedder: Embedder | None = None
     if "dense" in sources:
-        store, embedder, index_name, built = await _dense_index(adapter, config, say)
+        store, embedder, index_name, built = await dense_index(adapter, config, say)
         models["embedder"] = embedder.model_id
     keyword: KeywordIndex | None = None
     keyword_name = index_name or config.index_name(_collection(adapter))
@@ -315,7 +315,7 @@ async def run_benchmark(
     scored = [output["metrics"] for output in outputs if output["metrics"]]
     now = datetime.now(UTC)
     config_hash = config.config_hash()
-    run_id, directory = _new_run(
+    run_id, directory = new_run(
         results_dir, f"{now:%Y%m%dT%H%M%S%f}-{adapter.name}-{config_name}-{split}"
     )
     record = RunRecord.model_validate(

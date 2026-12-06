@@ -125,3 +125,50 @@ So on these three sets hybrid is clearly better than BM25 but not shown to be be
 alone. The paired tables and the changed questions come from `ragkit bench report <benchmark>`
 (add `--baseline b1-dense` for the second comparison).
 
+
+## MultiHop-RAG, end to end (step 3.5)
+
+`mh-b2-hybrid` (BM25 + dense with RRF, 256-token chunks, 6 chunks of context, `answer_short_v1`),
+OpenAI `gpt-6-luna`, dev split (767 of 2,556 questions, stratified by type). Run
+`20261206T105252551572-multihop-rag-mh-b2-hybrid-dev`, commit d914b59, index `v1`
+(6,553 chunks from 609 articles). Cost $0.1685 (1,409,339 input and 6,309 output tokens).
+A 50-question sample cost $0.0119. Intervals are 95% bootstrap.
+
+Five questions (two failed requests and three 60 s timeouts) are recorded with their
+error and left out of the scores, so n is 762 for answers and 672 for retrieval.
+
+Answers are scored by the benchmark's own rule (a shared word, lowercased); `strict` needs the whole
+gold answer. A system abstention counts as the benchmark's "Insufficient Information".
+
+| Query type | n | Accuracy (official) | Strict | Abstained | Hits@10 | Hits@4 | MRR@10 |
+|---|---|---|---|---|---|---|---|
+| inference | 242 | 0.839 [0.793, 0.884] | 0.835 | 15.7% | 0.855 | 0.711 | 0.551 |
+| comparison | 257 | 0.385 [0.327, 0.444] | 0.405 | 52.1% | 0.860 | 0.720 | 0.575 |
+| temporal | 173 | 0.382 [0.312, 0.457] | 0.387 | 53.2% | 0.856 | 0.659 | 0.512 |
+| null | 90 | 0.989 [0.967, 1.000] | 0.989 | 98.9% right | | | |
+| all | 762 | 0.600 [0.564, 0.634] | 0.606 | 39.3% (answerable) | 0.857 | 0.701 | 0.550 |
+
+MAP@10 is 0.260 overall. Always answering "Yes" would score 54.4% on the 432 comparison and temporal
+questions of this split, so those two types, at 38%, are **below a constant guess**.
+
+### What fails
+
+- **Abstention, not wrong answers, costs the points.** When the model answers it is mostly right:
+  inference 203 of 204, comparison 99 of 123, temporal 66 of 81. But it replies NOT_FOUND on 134 of
+  257 comparison, 92 of 173 temporal and 38 of 242 inference questions.
+- **Abstentions follow missing evidence.** On abstained questions all the gold articles are among
+  the 6 context chunks only 4% (comparison), 9% (temporal) and 0% (inference) of the time; on
+  answered ones 65%, 51% and 16%. Hits@10 (any gold fact in the top 10) hides this, because a
+  multi-hop question needs every article, and 6 chunks seldom cover two to four of them.
+- **Null questions work** (89 of 90 abstained). The one miss, `multihop-0337`, answered "V" for
+  Visa's ticker from general knowledge, against the prompt.
+- Questions are machine-written and some are noisy: garbled temporal wording (`multihop-2499`), a
+  gold "Yes" for a vague "is there consistency" question, gold facts that do not mention the answer
+  (`multihop-2222`), and gold answers that are arguable (`multihop-2042`, `multihop-1759`).
+  Part of the 5 to 15% of answered-but-wrong comparison and temporal questions is this noise.
+
+Read by hand: 1353, 1758, 2499, 2438, 2222, 0321 (abstained, gold missing or only partly in
+context, or noisy), 1759, 2042 (answered, gold arguable), 0824 (correct), 0337 (null, answered).
+
+Not yet tried, and what these numbers suggest: more context chunks or retrieval per source article
+for multi-hop questions; a prompt that allows a best-effort Yes/No when some sources are present.

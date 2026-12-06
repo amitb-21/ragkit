@@ -63,15 +63,46 @@ def make_split(
     return sorted(ordered[:n_dev]), sorted(ordered[n_dev:])
 
 
+def make_stratified_split(groups: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """``(dev, test)`` with the split of :func:`make_split` made inside every group, so each group
+    (a question type, say) has the same share in both parts. ``groups`` maps ID to group."""
+    members: dict[str, list[str]] = {}
+    for item, group in groups.items():
+        members.setdefault(group, []).append(item)
+    dev: list[str] = []
+    test: list[str] = []
+    for ids in members.values():
+        part_dev, part_test = make_split(ids)
+        dev += part_dev
+        test += part_test
+    return sorted(dev), sorted(test)
+
+
+def sample_ids(ids: Iterable[str], n: int) -> list[str]:
+    """``n`` of the IDs, chosen by SHA-256 of ``"limit:id"``: the same whatever the order of
+    ``ids``, spread over their kinds as chance spreads them, and a larger ``n`` extends a smaller
+    one. Used for ``--limit``, so a first small run is part of a later bigger one."""
+    if n < 0:
+        raise ValueError(f"a sample size cannot be negative, got {n}")
+    ordered = sorted(set(ids), key=lambda i: hashlib.sha256(f"limit:{i}".encode()).hexdigest())
+    return ordered[:n]
+
+
 def load_split(path: str | Path) -> SplitFile:
     return SplitFile.model_validate_json(Path(path).read_text(encoding="utf-8"))
 
 
 def freeze_split(
-    path: str | Path, benchmark: str, ids: Iterable[str], *, source: Mapping[str, str]
+    path: str | Path,
+    benchmark: str,
+    ids: Iterable[str],
+    *,
+    source: Mapping[str, str],
+    groups: Mapping[str, str] | None = None,
 ) -> tuple[SplitFile, bool]:
     """The split in ``path``, creating it if the file does not exist; returns it and whether it was
-    created. An existing file that does not fit the data is an error."""
+    created. An existing file that does not fit the data is an error. With ``groups`` (ID to
+    group) a new split is stratified by group."""
     target = Path(path)
     wanted = set(ids)
     if target.is_file():
@@ -89,7 +120,7 @@ def freeze_split(
                 "regenerated automatically"
             )
         return frozen, False
-    dev, test = make_split(wanted)
+    dev, test = make_stratified_split(groups) if groups is not None else make_split(wanted)
     split = SplitFile(
         benchmark=benchmark,
         seed=SEED,

@@ -8,14 +8,14 @@ import sys
 import time
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
 from ragkit import registry
 from ragkit.config import AppConfig, load_runtime_config
 from ragkit.embed.factory import build_embedder
-from ragkit.generate.llm.base import BaseLLMClient, MeteredCompletion, Usage
+from ragkit.generate.llm.base import BaseLLMClient, LLMError, MeteredCompletion, Usage
 from ragkit.generate.llm.factory import build_llm
 from ragkit.generate.llm.openai_compat import OpenAICompatibleClient
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
@@ -304,10 +304,14 @@ def bench_prepare(
     config: ConfigOption = None,
 ) -> None:
     """Download a benchmark, convert it, and freeze or verify its dev/test split."""
-    from eval.benchmarks import beir  # needs the 'eval' extra; only for bench commands
+    from eval.benchmarks import beir, multihop_rag  # needs the 'eval' extra
 
     try:
-        report = beir.prepare(name, data_dir, Path(_config(config).eval.splits_dir))
+        splits_dir = Path(_config(config).eval.splits_dir)
+        if name == multihop_rag.NAME:
+            _print_multihop_prepare(multihop_rag.prepare(data_dir, splits_dir))
+            return
+        report = beir.prepare(name, data_dir, splits_dir)
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -331,6 +335,85 @@ def bench_prepare(
     typer.echo(f"split file: {report.split_path.as_posix()} ({action})")
 
 
+def _print_multihop_prepare(report: Any) -> None:
+    state = "downloaded" if report.downloaded else "already downloaded"
+    typer.echo(
+        f"{report.name} ({report.source['repo']} @ {report.source['revision'][:7]}, {state})"
+    )
+    typer.echo(f"{report.documents} documents, {report.queries} queries, {report.facts} gold facts")
+    for kind, count in report.per_type.items():
+        typer.echo(f"  {kind}: {count}")
+    if report.facts_not_found:
+        typer.echo(
+            f"warning: {report.facts_not_found} gold facts are not found verbatim in their article",
+            err=True,
+        )
+    typer.echo(f"dev: {report.dev}   test: {report.test}   (stratified by question type)")
+    action = "created" if report.split_created else "unchanged"
+    typer.echo(f"split file: {report.split_path.as_posix()} ({action})")
+
+
+def _bench_end_to_end(
+    loaded: AppConfig,
+    config: Path,
+    split: str,
+    data_dir: Path,
+    results_dir: Path,
+    limit: int | None,
+    estimate: bool,
+) -> None:
+    from eval import e2e
+    from eval.benchmarks import multihop_rag
+
+    adapter = multihop_rag.adapter_for(data_dir, Path(loaded.eval.splits_dir))
+    say = lambda message: typer.echo(message, err=True)  # noqa: E731
+    if estimate:
+        guess = asyncio.run(
+            e2e.estimate_cost(adapter, loaded, split=split, limit=limit, progress=say)
+        )
+        cost = "unknown (no price for this model in the configuration)"
+        if guess.cost_usd is not None:
+            cost = f"at most ${guess.cost_usd:.4f}"
+        typer.echo(
+            f"estimated for {guess.questions} questions on {loaded.llm.model}: "
+            f"{guess.input_tokens} input tokens, up to {guess.output_tokens} output tokens, {cost}"
+        )
+        return
+    result = asyncio.run(
+        e2e.run_end_to_end(
+            adapter,
+            loaded,
+            split=split,
+            config_name=config.stem,
+            limit=limit,
+            results_dir=results_dir,
+            progress=say,
+        )
+    )
+    record = result.record
+    typer.echo(f"run: {record.run_id}")
+    typer.echo(
+        f"{record.benchmark}  split: {record.split}  questions: {record.n_questions}  "
+        f"config: {record.config_name} ({record.config_hash[:8]})  commit: {record.git_commit[:12]}"
+    )
+    for metric, summary in record.metrics.items():
+        typer.echo(
+            f"{metric:<34} {summary.mean:.4f}  95% CI [{summary.low:.4f}, {summary.high:.4f}]"
+            f"  n={summary.n}"
+        )
+    typer.echo(
+        f"tokens: {record.input_tokens} in, {record.output_tokens} out   "
+        f"cost: ${record.cost_usd:.4f}"
+    )
+    if result.errors:
+        typer.echo(f"warning: {result.errors} questions failed and are not scored", err=True)
+    if result.unpriced:
+        typer.echo(
+            f"warning: {result.unpriced} answers have no price; cost is a lower bound", err=True
+        )
+    typer.echo(f"outputs: {result.outputs_path.as_posix()}")
+
+
 @bench.command("run")
 def bench_run(
     name: Annotated[str, typer.Argument(help="Benchmark, for example beir-scifact.")],
@@ -344,13 +427,28 @@ def bench_run(
     ] = None,
     data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
     results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", min=1, help="Answer only a stable sample of this many questions."),
+    ] = None,
+    estimate: Annotated[
+        bool,
+        typer.Option("--estimate", help="Print the most the run could cost; call no LLM."),
+    ] = False,
 ) -> None:
     """Run a benchmark, write per-question outputs and append a results row."""
     from eval import runner
-    from eval.benchmarks import beir
+    from eval.benchmarks import beir, multihop_rag
 
     try:
         loaded = _config(config)
+        if name == multihop_rag.NAME:
+            _bench_end_to_end(
+                loaded, config, split or loaded.eval.split, data_dir, results_dir, limit, estimate
+            )
+            return
+        if limit is not None or estimate:
+            raise ValueError(f"--limit and --estimate are for end-to-end benchmarks, not {name}")
         adapter = beir.adapter_for(name, data_dir, Path(loaded.eval.splits_dir))
         result = asyncio.run(
             runner.run_benchmark(
@@ -362,7 +460,7 @@ def bench_run(
                 progress=lambda message: typer.echo(message, err=True),
             )
         )
-    except ValueError as exc:
+    except (ValueError, LLMError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     record = result.record
