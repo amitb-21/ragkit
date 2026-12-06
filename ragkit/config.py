@@ -114,7 +114,7 @@ class EmbedderConfig(_Section):
     trust_remote_code: bool = False  # runs code from the model repository; needs a pinned revision
     revision: str | None = None  # model repository revision; a commit hash if trust_remote_code
     batch_size: int = Field(default=64, gt=0)
-    device: str = "cpu"
+    device: str = "auto"  # "cuda" when torch can see a GPU, else "cpu"; or set one explicitly
     cache_path: str | None = "data/embedding-cache.sqlite"  # None switches the cache off
     api_key: SecretStr | None = _secret()
 
@@ -268,7 +268,7 @@ class LLMConfig(_Section):
     model: str = "gpt-6-luna"
     api_key: SecretStr | None = _secret()
     use_api_key: bool = True  # false: never send it, for example to a local server
-    timeout_s: float = Field(default=60, gt=0)
+    timeout_s: float = Field(default=120, gt=0)
     max_concurrency: int = Field(default=4, gt=0)
     max_retries: int = Field(default=4, ge=0)
     max_tokens_param: Literal["max_completion_tokens", "max_tokens"] = "max_completion_tokens"

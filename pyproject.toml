@@ -50,14 +50,24 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# torch always comes from the PyTorch CPU index (all platforms), so neither CI nor a fresh clone
-# downloads CUDA builds. Only torch is taken from that index.
+# torch comes from a PyTorch index chosen by platform: the CUDA 13.2 build on Windows (the
+# development machine has an NVIDIA GPU; the build needs a driver with CUDA 13.2 or later), the CPU
+# build everywhere else, so CI on Linux and a fresh clone there download no CUDA wheels. Only torch
+# is taken from these indexes. `embedder.device: auto` uses the GPU where torch can see one.
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
+torch = [
+    { index = "pytorch-cu132", marker = "sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform != 'win32'" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
 [tool.hatch.build.targets.wheel]

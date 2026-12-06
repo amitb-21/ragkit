@@ -31,7 +31,7 @@ embedder:
   # trust_remote_code: false         # nomic needs true plus revision: <40-hex commit hash>
   # revision: null                   # model repository revision
   batch_size: 64
-  device: cpu
+  device: auto                       # cuda if torch sees a GPU, else cpu
   cache_path: data/embedding-cache.sqlite   # null switches the embedding cache off
 
 collections: {}                      # per-collection overrides, e.g.:
@@ -62,7 +62,7 @@ llm:                                 # OpenAI by default; configs/ollama.yaml fo
   base_url: https://api.openai.com/v1
   model: gpt-6-luna
   use_api_key: true                  # the key comes from RAG__LLM__API_KEY (.env)
-  timeout_s: 60
+  timeout_s: 120                      # gpt-6-luna answers in 1.4 s at the median but stalled past 60 s three times in 767
   max_concurrency: 4
   max_retries: 4                     # on 429 and 5xx, with backoff and jitter
   max_tokens_param: max_completion_tokens   # max_tokens for servers that only know that
@@ -85,4 +85,4 @@ eval:
   split: dev                         # dev | test | all (all only to sanity-check a published number)
   judge:
     type: llm-judge
-    llm: { type: openai-compatible, base_url: http://localhost:11434/v1, model: judge-model, timeout_s: 60 }
+    llm: { type: openai-compatible, base_url: http://localhost:11434/v1, model: judge-model, timeout_s: 120 }

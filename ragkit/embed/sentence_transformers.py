@@ -21,6 +21,21 @@ from ragkit.registry import register
 logger = logging.getLogger(__name__)
 
 
+def _cuda_available() -> bool:
+    import torch  # slow import: only when the device is "auto"
+
+    return bool(torch.cuda.is_available())
+
+
+def _resolve_device(device: str) -> str:
+    """``auto`` is ``cuda`` where torch can see a GPU, else ``cpu``; anything else is passed on."""
+    if device != "auto":
+        return device
+    chosen = "cuda" if _cuda_available() else "cpu"
+    logger.info("embedder.device is auto: using %s", chosen)
+    return chosen
+
+
 def _load_model(*, model: str, device: str, trust_remote_code: bool, revision: str | None) -> Any:
     from sentence_transformers import SentenceTransformer  # slow import: only when needed
 
@@ -42,7 +57,7 @@ class SentenceTransformerEmbedder:
         trust_remote_code: bool = False,
         revision: str | None = None,
         batch_size: int = 64,
-        device: str = "cpu",
+        device: str = "auto",
         loader: Callable[..., Any] | None = None,
     ) -> None:
         if batch_size <= 0:
@@ -64,7 +79,10 @@ class SentenceTransformerEmbedder:
         self._lock = threading.Lock()
         load = loader if loader is not None else _load_model
         self._model = load(
-            model=model, device=device, trust_remote_code=trust_remote_code, revision=revision
+            model=model,
+            device=_resolve_device(device),
+            trust_remote_code=trust_remote_code,
+            revision=revision,
         )
         # sentence-transformers 6 renamed this method; older versions only have the old name.
         get_dim = getattr(self._model, "get_embedding_dimension", None)

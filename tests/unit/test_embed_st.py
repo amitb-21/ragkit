@@ -91,6 +91,41 @@ def test_loader_receives_the_model_device_and_revision() -> None:
     assert seen["trust_remote_code"] is False
 
 
+@pytest.mark.parametrize(("cuda", "expected"), [(True, "cuda"), (False, "cpu")])
+def test_device_auto_uses_the_gpu_only_where_torch_can_see_one(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cuda: bool, expected: str
+) -> None:
+    monkeypatch.setattr(st_module, "_cuda_available", lambda: cuda)
+    with caplog.at_level(logging.INFO, logger=st_module.logger.name):
+        _, stub = make(device="auto")
+    assert stub.load_kwargs["device"] == expected  # type: ignore[attr-defined]
+    assert expected in caplog.text  # which one was chosen is in the log
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda", "cuda:1", "mps"])
+def test_an_explicit_device_is_passed_on_unchanged_without_asking_torch(
+    monkeypatch: pytest.MonkeyPatch, device: str
+) -> None:
+    def never() -> bool:
+        raise AssertionError("torch was asked")
+
+    monkeypatch.setattr(st_module, "_cuda_available", never)
+    _, stub = make(device=device)
+    assert stub.load_kwargs["device"] == device  # type: ignore[attr-defined]
+
+
+def test_the_device_is_not_part_of_what_an_index_records() -> None:
+    cpu, _ = make(device="cpu")
+    other, _ = make(device="cuda")
+    assert cpu.fingerprint == other.fingerprint  # an index built on one is valid on the other
+
+
+def test_the_default_device_is_auto() -> None:
+    from ragkit.config import AppConfig
+
+    assert AppConfig().embedder.device == "auto"
+
+
 # --- trust_remote_code ------------------------------------------------------------------------
 
 
