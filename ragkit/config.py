@@ -241,9 +241,11 @@ class GenerationConfig(_Section):
     prompt: str = "answer_v1"  # a file in ragkit/generate/prompts/
     context_chunks: int = Field(default=5, gt=0)
     context_max_tokens: int = Field(default=3000, gt=0)  # counted with chunker.tokenizer
-    max_chunks_per_doc: int | None = Field(default=None, gt=0)  # None: no cap per document
+    max_chunks_per_doc: int | None = Field(default=2, gt=0)  # None: no cap per document
     max_answer_tokens: int = Field(default=500, gt=0)
-    abstain_threshold: float = 0.15  # calibrated on the dev set
+    # Abstain, without asking the LLM, when the best reranker score is below this. None: never.
+    # In the reranker's own score units, so it goes with the reranker (see configs/gpu.yaml).
+    abstain_threshold: float | None = None
 
 
 class ModelPriceConfig(_Section):

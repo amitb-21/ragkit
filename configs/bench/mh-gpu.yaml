@@ -1,0 +1,4 @@
+# MultiHop-RAG with the GPU reranker and the cap: what configs/gpu.yaml adds to the base, on the
+# MultiHop-RAG settings (short-answer prompt, 256-token chunks). The calibration of the abstention
+# threshold scores its questions with this configuration; it is mh-b3-bge-m3-cap2.yaml spelled out.
+extends: mh-b3-bge-m3-cap2.yaml

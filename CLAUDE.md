@@ -34,8 +34,11 @@ All five must pass. Never mark a step done with a failing or skipped test.
 - Unit tests never touch the network, paid APIs or real models. Use `FakeEmbedder`, `FakeLLM`
   and recorded HTTP responses. Mark tests that need models or network with
   `@pytest.mark.slow` or `@pytest.mark.network`; they are excluded from the default run.
-- Paid LLM calls: state the estimated token cost first. If the estimate is under $0.50, go ahead
-  after stating it; above $0.50, wait for the user's explicit OK. Never print or log the key.
+- Paid API runs (OpenAI) are not a routine per-step check. Verify steps with fakes, retrieval-only
+  benchmarks or the local Ollama model. Run a paid benchmark only when a result genuinely needs
+  measuring (a milestone such as the end of week 4, the week-9 suite, an improvement cycle, the
+  final runs), state its estimated cost, and wait for the user to say yes to that cost. Ask; never
+  assume approval, and an earlier yes does not cover another run. Never print or log the key.
 - Core logic in `ragkit/` depends only on `ragkit/ports.py`, never on a concrete adapter.
   Adapters register through `ragkit/registry.py`.
 - Type hints everywhere; `mypy --strict` on `ragkit/` and `eval/`.

@@ -41,7 +41,8 @@ def test_base_yaml_loads_into_typed_objects() -> None:
     assert cfg.retrieval.fusion.k == 60
     assert cfg.retrieval.candidates == 40
     assert cfg.retrieval.query_transform is None
-    assert cfg.generation.abstain_threshold == pytest.approx(0.15)
+    assert cfg.generation.abstain_threshold is None  # set with a reranker, see configs/gpu.yaml
+    assert cfg.generation.max_chunks_per_doc == 2
     assert [loader.type for loader in cfg.loaders] == ["markdown", "html", "pdf"]
     assert cfg.keyword_index.type == "bm25"
 
@@ -200,7 +201,9 @@ def _mutate(value: Any, path: tuple[str, ...]) -> Any:
     if path == ("chunker", "keep_together_max_tokens"):
         return 448
     if path == ("generation", "max_chunks_per_doc"):
-        return 2  # off (None) by default: a number is a change
+        return 3  # the default is 2: another number is a change
+    if path == ("generation", "abstain_threshold"):
+        return 0.5  # off (None) by default: a number is a change
     if isinstance(value, bool):
         return not value
     if isinstance(value, int):
@@ -243,3 +246,38 @@ def test_secrets_are_excluded_from_the_hash(monkeypatch: pytest.MonkeyPatch) -> 
     assert load_config(BASE_YAML).config_hash() == before
     monkeypatch.setenv("RAG__LLM__API_KEY", "sk-different")
     assert load_config(BASE_YAML).config_hash() == before
+
+
+# --- step 4.2: the shipped configurations ------------------------------------------------------
+
+BENCH = Path(__file__).resolve().parents[2] / "configs" / "bench"
+GPU_YAML = Path(__file__).resolve().parents[2] / "configs" / "gpu.yaml"
+
+
+def test_the_gpu_configuration_adds_the_reranker_to_the_base_and_nothing_else_unasked() -> None:
+    base, gpu = load_config(BASE_YAML), load_config(GPU_YAML)
+    assert base.reranker.type == "none" and base.generation.abstain_threshold is None
+    assert gpu.reranker.type == "cross-encoder"
+    assert (gpu.reranker.model, gpu.reranker.dtype, gpu.reranker.device) == (
+        "BAAI/bge-reranker-v2-m3",
+        "float16",
+        "cuda",
+    )
+    assert gpu.generation.abstain_threshold is not None  # calibrated on dev (step 4.2)
+    assert gpu.generation.max_chunks_per_doc == 2
+    assert (gpu.retrieval, gpu.chunker, gpu.llm) == (base.retrieval, base.chunker, base.llm)
+
+
+@pytest.mark.parametrize(
+    "name", ["mh-b2-hybrid.yaml", "mtrag-b2-hybrid.yaml", "mtrag-b2-hybrid-norewrite.yaml"]
+)
+def test_the_recorded_baselines_keep_the_context_they_were_measured_with(name: str) -> None:
+    # These ran before the cap became the default; their rows must stay reproducible.
+    assert load_config(BENCH / name).generation.max_chunks_per_doc is None
+
+
+def test_the_benchmark_configs_that_test_the_cap_and_the_reranker_say_so() -> None:
+    assert load_config(BENCH / "mh-b2-cap2.yaml").generation.max_chunks_per_doc == 2
+    capped = load_config(BENCH / "mh-b3-bge-m3-cap2.yaml")
+    assert capped.generation.max_chunks_per_doc == 2
+    assert capped.reranker.model == "BAAI/bge-reranker-v2-m3"

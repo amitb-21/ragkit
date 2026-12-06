@@ -4,5 +4,6 @@
 extends: ../base.yaml
 chunker: { type: fixed, max_tokens: 400, overlap_tokens: 60 }
 retrieval: { sources: [bm25, dense], per_source_k: 50, candidates: 40 }
-generation: { prompt: answer_v1, context_chunks: 5, context_max_tokens: 3000, max_answer_tokens: 400 }
+# No cap per document: how the MTRAG rows of results.md were measured (the shipped default is 2).
+generation: { prompt: answer_v1, context_chunks: 5, context_max_tokens: 3000, max_answer_tokens: 400, max_chunks_per_doc: null }
 conversation: { condense_when: always }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import sys
 import time
 import uuid
@@ -613,6 +614,101 @@ def bench_compare(
             f"{row.group:<14} {row.mean_a:.3f} -> {row.mean_b:.3f}   "
             f"{row.diff:+.3f}  95% CI [{row.low:+.3f}, {row.high:+.3f}]  n={row.n}"
         )
+
+
+evaluate = typer.Typer(no_args_is_help=True, help="Calibration and evaluation helpers.")
+app.add_typer(evaluate, name="eval")
+
+
+@evaluate.command("calibrate-abstention")
+def eval_calibrate_abstention(
+    benchmark: Annotated[
+        str, typer.Option("--benchmark", help="multihop-rag or mtrag (dev split).")
+    ] = "multihop-rag",
+    config: Annotated[
+        Path, typer.Option("--config", help="A configuration with a reranker (configs/gpu.yaml).")
+    ] = Path("configs/gpu.yaml"),
+    data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
+    max_false_abstention: Annotated[
+        float,
+        typer.Option("--max-false-abstention", help="Most answerable questions it may give up."),
+    ] = 0.05,
+    run: Annotated[
+        str | None,
+        typer.Option("--run", help="A finished end-to-end run to replay with the gate."),
+    ] = None,
+    results_dir: Annotated[Path, typer.Option("--results-dir")] = Path("eval/results"),
+    plot: Annotated[Path | None, typer.Option("--plot", help="Write the plot (SVG).")] = None,
+    threshold: Annotated[
+        float | None,
+        typer.Option("--threshold", help="Show this threshold instead of choosing one."),
+    ] = None,
+    scores_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--scores-file", help="Read the scores from it if it exists, else write them."
+        ),
+    ] = None,
+) -> None:
+    """Sweep the abstention threshold on the dev split: no LLM is called, nothing is recorded."""
+    from eval import calibrate
+    from eval.benchmarks import mtrag, multihop_rag
+
+    say = lambda message: typer.echo(message, err=True)  # noqa: E731
+    try:
+        loaded = load_runtime_config(config)
+        module = mtrag if benchmark == mtrag.NAME else multihop_rag
+        adapter = module.adapter_for(data_dir, Path(loaded.eval.splits_dir))
+        if scores_file is not None and scores_file.is_file():
+            scored = calibrate.load_scores(scores_file)
+            typer.echo(f"scores read from {scores_file.as_posix()}", err=True)
+        else:
+            scored = asyncio.run(
+                calibrate.score_questions(adapter, loaded, split="dev", progress=say)
+            )
+            if scores_file is not None:
+                calibrate.save_scores(scores_file, scored)
+        lines = [] if run is None else calibrate.read_outputs(results_dir, run)
+        points = calibrate.sweep(scored)
+        chosen = (
+            calibrate.choose(points, max_false_abstention=max_false_abstention)
+            if threshold is None
+            else calibrate.at_threshold(scored, threshold)
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    unanswerable = sum(x.unanswerable for x in scored)
+    typer.echo(
+        f"{benchmark} dev: {len(scored)} questions, {unanswerable} unanswerable, "
+        f"reranker {loaded.reranker.model}"
+    )
+    typer.echo(
+        calibrate.format_table(
+            points,
+            chosen,
+            accuracy=None
+            if run is None
+            else (lambda t: calibrate.gated_accuracy(scored, lines, t)),
+        )
+    )
+    kind = "chosen" if threshold is None else "given"
+    typer.echo(
+        f"{kind} threshold {chosen.threshold:.4f}: abstains on {chosen.abstain_recall:.1%} of "
+        f"the unanswerable questions, gives up on {chosen.false_abstention:.1%} of the "
+        "answerable ones"
+    )
+    if run is not None:
+        typer.echo(
+            f"accuracy of run {run}: {calibrate.gated_accuracy(scored, lines, -math.inf):.3f} "
+            f"as run, {calibrate.gated_accuracy(scored, lines, chosen.threshold):.3f} "
+            "with the chosen threshold in front of it"
+        )
+    if plot is not None:
+        plot.parent.mkdir(parents=True, exist_ok=True)
+        title = f"{benchmark} dev: abstention threshold (n = {len(scored)})"
+        plot.write_text(calibrate.render_svg(points, chosen, title=title), encoding="utf-8")
+        typer.echo(f"plot: {plot.as_posix()}")
 
 
 @bench.command("context")

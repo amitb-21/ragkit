@@ -196,6 +196,17 @@ async def test_each_question_records_the_chunks_that_reached_the_prompt(
     assert all(line["context"] == [] for line in outputs(result) if line["status"] is None)
 
 
+async def test_the_best_reranker_score_is_recorded_for_each_question(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    plain = await run(adapter, make_config(tmp_path), Oracle(adapter), tmp_path)
+    assert all(line["top_score"] is None for line in outputs(plain))
+    config = make_config(tmp_path, "reranker: { type: fake }\n")
+    result = await run(adapter, config, Oracle(adapter), tmp_path)
+    scored = [line for line in outputs(result) if line["context"]]
+    assert scored and all(line["top_score"] >= 0 for line in scored)
+
+
 async def test_a_per_document_cap_shows_in_what_reached_the_prompt(
     adapter: MultiHopRagAdapter, tmp_path: Path
 ) -> None:

@@ -398,3 +398,71 @@ def test_ask_reports_an_llm_failure_as_an_error(tmp_path: Path) -> None:
         done = run_ask(config, "medical certificate deadline")
     assert done.exit_code == 1
     assert "error:" in done.output and "no such model" in done.output
+
+
+# --- the abstention threshold (step 4.2) ------------------------------------------------------
+
+
+class ScoringReranker:
+    """Reranks by a given score per chunk id, best first."""
+
+    def __init__(self, scores: dict[str, float]) -> None:
+        self.scores = scores
+
+    async def rerank(
+        self, question: str, candidates: Sequence[ScoredChunk], top_n: int
+    ) -> list[ScoredChunk]:
+        scored = [ScoredChunk(c.chunk, self.scores[c.chunk.chunk_id], "rerank") for c in candidates]
+        return sorted(scored, key=lambda s: s.score, reverse=True)[:top_n]
+
+
+def thresholded(
+    threshold: float | None, scores: dict[str, float], llm: FakeLLM, **parts: Any
+) -> RAGPipeline:
+    prompt = PromptBuilder(WordTokenizer(), context_chunks=3, context_max_tokens=3000)
+    settings = PipelineConfig(
+        candidates=7, context_chunks=3, max_answer_tokens=50, abstain_threshold=threshold
+    )
+    return RAGPipeline(
+        FakeRetriever(ranked(1, 2, 3)),
+        prompt,
+        llm,
+        settings,
+        reranker=ScoringReranker(scores),
+        **parts,
+    )
+
+
+async def test_a_best_reranker_score_below_the_threshold_abstains_without_calling_the_llm() -> None:
+    llm = FakeLLM(["never used"])
+    answer = await ask(thresholded(0.5, {"c1": 0.2, "c2": 0.4, "c3": 0.1}, llm))
+    assert (answer.status, answer.text) == ("not_found", NOT_FOUND_ANSWER)
+    assert llm.calls == [] and answer.usage == {}
+    assert answer.top_score == 0.4  # the best of the three, so the caller can see why
+    assert list(answer.context) == []
+
+
+async def test_a_score_at_or_above_the_threshold_goes_on_to_the_llm() -> None:
+    llm = FakeLLM(["Yes [1]."])
+    answer = await ask(thresholded(0.4, {"c1": 0.2, "c2": 0.4, "c3": 0.1}, llm))
+    assert answer.status == "answered" and len(llm.calls) == 1
+    assert answer.top_score == 0.4
+
+
+async def test_without_a_threshold_every_score_goes_on_and_the_top_score_is_still_reported() -> (
+    None
+):
+    llm = FakeLLM(["Yes [1]."])
+    answer = await ask(thresholded(None, {"c1": -9.0, "c2": -8.0, "c3": -7.0}, llm))
+    assert answer.status == "answered" and answer.top_score == -7.0
+
+
+async def test_the_top_score_is_none_when_nothing_was_reranked() -> None:
+    answer = await ask(pipeline(ranked(1), FakeLLM(["Yes [1]."])))
+    assert answer.top_score is None
+
+
+def test_a_threshold_without_a_reranker_is_refused_not_ignored(tmp_path: Path) -> None:
+    config = load_config(write_config(tmp_path, "generation: { abstain_threshold: 0.3 }\n"))
+    with pytest.raises(ValueError, match=r"abstain_threshold.*reranker"):
+        RAGPipeline.from_config(config, llm=FakeLLM([]), sessions=False)

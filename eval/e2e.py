@@ -135,7 +135,7 @@ class _Setup:
         return self.collections["" if domain_of is None else domain_of(item)]
 
 
-def _check(config: AppConfig, split: str) -> None:
+def check_config(config: AppConfig, split: str) -> None:
     if split not in ("dev", "test", "all"):
         raise ValueError(f"unknown split {split!r}; use dev, test or all")
     if config.vector_store.type == "memory":
@@ -160,7 +160,7 @@ def _selected(adapter: EndToEndAdapter, split: str, limit: int | None) -> list[E
     return items
 
 
-async def _setup(
+async def prepare_run(
     adapter: EndToEndAdapter,
     config: AppConfig,
     split: str,
@@ -214,8 +214,8 @@ async def estimate_cost(
     """Retrieve for the questions and build their prompts, without calling the LLM, to bound what
     the run would cost."""
     say = progress or (lambda message: None)
-    _check(config, split)
-    setup = await _setup(adapter, config, split, limit, None, say)
+    check_config(config, split)
+    setup = await prepare_run(adapter, config, split, limit, None, say)
     tokenizer = create_tokenizer(config.chunker.tokenizer)
     gate = asyncio.Semaphore(concurrency)
 
@@ -268,6 +268,7 @@ async def _answer_one(
         "citations": [],
         "retrieved": [],
         "context": [],
+        "top_score": None,
         "metrics": {},
         "timings_ms": {},
         "input_tokens": 0,
@@ -297,6 +298,7 @@ async def _answer_one(
         status=answer.status,
         citations=[_citation(c) for c in answer.citations],
         retrieved=_retrieved(retrieved),
+        top_score=answer.top_score,
         context=[
             {"n": n, "doc_id": c.doc_id, "chunk_id": c.chunk_id}
             for n, c in enumerate(answer.context, start=1)
@@ -403,7 +405,7 @@ async def run_end_to_end(
     With ``retry_of`` (a run ID) only that run's failed questions are asked again, with the same
     configuration, and merged with its answered ones into a new, whole run; the old row stays."""
     say = progress or (lambda message: None)
-    _check(config, split)
+    check_config(config, split)
     kept: list[dict[str, Any]] = []
     failed: set[str] | None = None
     if retry_of is not None:
@@ -420,7 +422,7 @@ async def run_end_to_end(
             "against a published number, never to compare or decide"
         )
     commit = git_commit or git_revision()
-    setup = await _setup(adapter, config, split, limit, llm, say, failed)
+    setup = await prepare_run(adapter, config, split, limit, llm, say, failed)
     name = config_name if limit is None or retry_of else f"{config_name}-limit{limit}"
     now = datetime.now(UTC)
     run_id, directory = new_run(results_dir, f"{now:%Y%m%dT%H%M%S%f}-{adapter.name}-{name}-{split}")

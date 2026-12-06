@@ -1,0 +1,4 @@
+# MTRAG with the GPU reranker, for calibrating the abstention threshold (no LLM, so a follow-up is
+# searched as asked, without rewriting). The reranker is the one in configs/gpu.yaml.
+extends: mtrag-b2-hybrid-norewrite.yaml
+reranker: { type: cross-encoder, model: BAAI/bge-reranker-v2-m3, batch_size: 8, max_length: 512, device: cuda, dtype: float16 }

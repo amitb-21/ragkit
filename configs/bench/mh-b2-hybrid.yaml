@@ -4,4 +4,5 @@
 extends: ../base.yaml
 chunker: { type: fixed, max_tokens: 256, overlap_tokens: 32 }
 retrieval: { sources: [bm25, dense], per_source_k: 50, candidates: 40 }
-generation: { prompt: answer_short_v1, context_chunks: 6, context_max_tokens: 3000, max_answer_tokens: 100 }
+# No cap per article: how the B2 and B3 rows of results.md were measured (the shipped default is 2).
+generation: { prompt: answer_short_v1, context_chunks: 6, context_max_tokens: 3000, max_answer_tokens: 100, max_chunks_per_doc: null }

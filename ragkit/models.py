@@ -131,6 +131,7 @@ class Answer:
     usage: Mapping[str, float] = field(default_factory=dict)  # tokens, cost_usd, ...
     trace_id: str = ""
     standalone_question: str = ""  # the follow-up as rewritten for retrieval; empty if it was not
+    top_score: float | None = None  # the best reranker score; None if no reranker ran
     context: Sequence[Chunk] = ()  # the chunks shown to the model, [1] first (also if it abstained)
 
 

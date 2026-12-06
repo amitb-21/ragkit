@@ -814,3 +814,25 @@ document differ, the implementation plan wins.
 - A plain `uv run` replaces CUDA torch with the CPU build. On a GPU machine, set `UV_NO_SYNC=1` as a
   user environment variable after one `uv sync --all-extras --no-group cpu` (CLAUDE.md); a project
   `uv.toml` would have overridden `[tool.uv]` in `pyproject.toml`, so none was added.
+
+### D93. Step 4.2: the abstention threshold, defaults, and the paid-run rule
+- `generation.abstain_threshold` (default none; refused if set without a reranker, because there
+  would be no scores to compare it with). The pipeline abstains without calling the LLM when the best
+  reranker score is below it (`Answer.top_score` records that score; end-to-end runs write it as
+  `top_score`). `configs/gpu.yaml` sets it to **0.046**, calibrated on MultiHop-RAG dev with
+  bge-reranker-v2-m3: the highest threshold giving up on at most 0.5% of answerable questions. The
+  first rule tried (at most 5%, giving 0.195) was rejected after replaying the finished run: it
+  lowered accuracy from 0.743 to 0.730, because the LLM already refuses 89 of 90 null queries.
+- The gate does not transfer to MTRAG (AUROC 0.574): its unanswerable tasks have relevant passages.
+  That is recorded, not fixed; the model's own `NOT_FOUND` handles them.
+- Calibration is on the dev split only (`eval calibrate-abstention` refuses test and all), makes no
+  LLM call and records no benchmark run. `--scores-file` keeps the scores (the slow part) so that a
+  sweep can be redone; `--threshold` shows another threshold; `--run` replays an end-to-end run.
+- Defaults: `generation.max_chunks_per_doc: 2` in the base. The recorded baselines
+  (`mh-b2-hybrid`, `mtrag-b2-hybrid*`) say `max_chunks_per_doc: null` so that their rows stay
+  reproducible. `reranker.type` stays `none` in the base; `configs/gpu.yaml` adds
+  bge-reranker-v2-m3 (fp16, cuda). The existing test that expected a default threshold of 0.15 was
+  changed to expect none: 0.15 was a placeholder never applied to anything.
+- Paid-run rule (CLAUDE.md): no paid API runs as per-step checks; verify with fakes, retrieval-only
+  benchmarks or local Ollama; a paid run only when a result needs measuring (milestones), after the
+  user says yes to the stated cost. This replaces the "under $0.50, go ahead" rule.

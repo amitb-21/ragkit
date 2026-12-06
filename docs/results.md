@@ -374,3 +374,64 @@ Paired differences in accuracy, with 95% intervals:
   tool; query decomposition (one search per hop) is the untried next step.
 - Only one cap value (2) and one answer model were tried, on dev only. The cap changes the prompt, not
   the retrieval metrics, so the BEIR benchmarks are unaffected by it.
+
+## Step 4.2: abstention threshold (dev only, no LLM calls, cost $0)
+
+The pipeline now abstains without calling the LLM when the best reranker score is below
+`generation.abstain_threshold` (needs a reranker; refused without one). The label is
+"unanswerable", the score is the best score of `BAAI/bge-reranker-v2-m3` (a probability from 0 to 1)
+over the 40 candidates, and a question with nothing retrieved always abstains.
+`ragkit eval calibrate-abstention` sweeps it on the dev split; the whole calibration uses retrieval
+and the reranker only. Plots: `docs/figures/abstention-multihop-rag.svg`,
+`docs/figures/abstention-mtrag.svg` (precision against recall on the left; recall, precision and
+false abstention against the threshold on the right).
+
+### MultiHop-RAG dev (n = 767, 90 null queries)
+
+![MultiHop-RAG](figures/abstention-multihop-rag.svg)
+
+The scores separate the null queries well: median best score 0.015 for null queries against 0.901
+for answerable ones, and the chance that a random null query scores below a random answerable one
+(AUROC) is 0.991. The last column replays the finished end-to-end run
+`20261206T164215454911` (v2-m3 with the cap, accuracy 0.743) with the gate in front of it: a question
+the gate abstains on is right if it is a null query, wrong if not; the others keep their result.
+
+| Threshold | Abstained | Null queries caught | Abstentions that are right | Answerable given up | Replayed accuracy |
+|---|---|---|---|---|---|
+| none | 0 | 0% | n/a | 0.0% | 0.743 |
+| 0.0153 | 47 | 51% | 98% | 0.1% | 0.743 |
+| 0.0316 | 60 | 64% | 97% | 0.3% | 0.743 |
+| **0.0462 (chosen)** | 68 | **72%** | 96% | 0.4% | 0.742 |
+| 0.0533 | 70 | 73% | 94% | 0.6% | 0.741 |
+| 0.1220 | 94 | 90% | 86% | 1.9% | 0.734 |
+| 0.1948 | 107 | 98% | 82% | 2.8% | 0.730 |
+| 0.4056 | 141 | 99% | 63% | 7.7% | 0.704 |
+| 0.9043 | 434 | 100% | 21% | 50.8% | 0.449 |
+
+**Operating point: 0.046**, the highest threshold that gives up on at most 0.5% of the answerable
+questions. The sweep says plainly what the gate is for. The LLM already abstains on 89 of the 90 null
+queries on its own, so the gate cannot raise accuracy here: accuracy only falls as the threshold
+rises (0.743, 0.742 at 0.046, 0.730 at 0.195). What it gives is the 68 questions (9%) answered
+without an LLM call, 65 of them null queries the model would have refused anyway, and a guard
+against a model that would have answered one. A higher threshold (0.12 to 0.2) catches more null
+queries and costs accuracy for the same model; the choice here favours not hurting answerable
+questions. A model that abstains less reliably than gpt-6-luna would justify a higher one.
+
+### MTRAG dev (n = 251, 15 unanswerable), the same reranker, follow-ups searched as asked
+
+![MTRAG](figures/abstention-mtrag.svg)
+
+The reranker score does **not** separate MTRAG's unanswerable tasks (AUROC 0.574; 0.56 on 4 first
+turns, 0.61 on 11 later turns): their median best score is 0.676 against 0.893. Their questions are
+about topics the corpus covers, only the specific answer is missing, so passages look relevant to
+the reranker. At 0.046 the gate catches 1 of the 15 and gives up on 5.9% of the answerable tasks:
+0 of 29 first-turn ones, but 14 of 207 later-turn ones (6.8%). Calibration has no LLM, so a
+follow-up is searched as asked and not rewritten, which lowers its scores; the real pipeline
+rewrites it first (step 3.6), so the later-turn cost is probably lower than measured, but that
+cannot be measured here without paid calls.
+
+**What the threshold is and is not.** It catches questions with no relevant passage (MultiHop-RAG's
+null queries). It does not catch a question whose topic is in the corpus but whose answer is not
+(MTRAG's unanswerable tasks); those stay with the model's own `NOT_FOUND`, which abstained on 80%
+of them without rewriting (0.60 with it, n = 15, see the MTRAG section above). The value is for
+the reranker it was measured with; another model's scores mean something else.

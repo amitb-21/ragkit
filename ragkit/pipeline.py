@@ -4,8 +4,9 @@ generate, read the citations and optionally verify them. Usable without any serv
     pipeline = RAGPipeline.from_config(load_config("rag.yaml"))
     answer = await pipeline.answer(Query("How do I ...?", "docs"))
 
-The abstention threshold on reranker scores comes with step 4.2; until then the pipeline abstains
-when nothing is retrieved or the model replies ``NOT_FOUND``.
+The pipeline abstains, without calling the LLM, when nothing is retrieved or when the best reranker
+score is below ``generation.abstain_threshold`` (set by ``ragkit eval calibrate-abstention``); it
+also abstains when the model replies ``NOT_FOUND``.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ class PipelineConfig:
     context_chunks: int = 5  # chunks the reranker keeps
     max_answer_tokens: int = 500
     temperature: float = 0.0
+    abstain_threshold: float | None = None  # best reranker score below this: no LLM call
 
 
 def _citation(number: int, chunk: Chunk) -> Citation:
@@ -71,6 +73,7 @@ def _not_found(
     usage: Mapping[str, float] | None = None,
     standalone: str = "",
     context: Sequence[Chunk] = (),
+    top_score: float | None = None,
 ) -> Answer:
     return Answer(
         status="not_found",
@@ -79,6 +82,7 @@ def _not_found(
         usage=usage or {},
         trace_id=trace.trace_id,
         standalone_question=standalone,
+        top_score=top_score,
         context=context,
     )
 
@@ -141,6 +145,11 @@ class RAGPipeline:
         from ragkit.retrieve.rerank import build_reranker
 
         reranker = build_reranker(config.reranker)
+        if reranker is None and config.generation.abstain_threshold is not None:
+            raise ValueError(
+                "generation.abstain_threshold needs a reranker (reranker.type is none): without "
+                "one there are no scores to compare it with; remove it or set a reranker"
+            )
         verifier: CitationVerifier | None = None
         if config.verifier.type != "none":
             verifier = registry.create("verifier", config.verifier.model_dump())
@@ -155,6 +164,7 @@ class RAGPipeline:
             candidates=config.retrieval.candidates,
             context_chunks=config.generation.context_chunks,
             max_answer_tokens=config.generation.max_answer_tokens,
+            abstain_threshold=config.generation.abstain_threshold,
         )
         client = llm if llm is not None else build_llm(config.llm)
         store: SessionStore | None = None
@@ -233,14 +243,20 @@ class RAGPipeline:
                 question = replace(query, text=standalone)
         with trace.span("retrieve"):
             ranked = await self.retriever.retrieve(question, self.config.candidates)
+        top_score: float | None = None
         if self.reranker is not None and ranked:
             # With a cap per document the prompt may pass over some of the best chunks, so the
             # whole ranking is kept for it to choose from; without one it uses only the first few.
             keep = len(ranked) if self.prompt.max_chunks_per_doc else self.config.context_chunks
             with trace.span("rerank"):
                 ranked = await self.reranker.rerank(question.text, ranked, top_n=keep)
+            if ranked:
+                top_score = ranked[0].score
         if not ranked:
             return _not_found(trace, extra, standalone)
+        threshold = self.config.abstain_threshold
+        if threshold is not None and top_score is not None and top_score < threshold:
+            return _not_found(trace, extra, standalone, top_score=top_score)
 
         shown = list(history)[-self.answer_turns :] if self.answer_turns > 0 else []
         prompt = self.prompt.build(query.text, ranked, shown)
@@ -259,7 +275,7 @@ class RAGPipeline:
         parsed = parse_answer(text, len(prompt.sources))
         context = [source.chunk for source in prompt.sources]
         if parsed.not_found:
-            return _not_found(trace, usage, standalone, context)
+            return _not_found(trace, usage, standalone, context, top_score)
         if completion.finish_reason == "length":
             usage["truncated"] = 1
             _log.warning("the answer was cut off at generation.max_answer_tokens")
@@ -285,5 +301,6 @@ class RAGPipeline:
             usage=usage,
             trace_id=trace.trace_id,
             standalone_question=standalone,
+            top_score=top_score,
             context=context,
         )

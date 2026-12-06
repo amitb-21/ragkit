@@ -55,7 +55,8 @@ generation:
   context_chunks: 5
   context_max_tokens: 3000           # lowest-ranked chunks are dropped first
   max_answer_tokens: 500
-  abstain_threshold: 0.15            # calibrated on the dev set
+  max_chunks_per_doc: 2              # at most this many chunks of one document in the prompt (null: no cap)
+  abstain_threshold: null            # best reranker score below this: abstain without the LLM; set with a reranker
 
 llm:                                 # OpenAI by default; configs/ollama.yaml for a local model
   type: openai-compatible

@@ -196,11 +196,11 @@ def test_the_prompt_version_is_part_of_the_config_hash() -> None:
     assert AppConfig(**data).config_hash() != AppConfig(**config.model_dump()).config_hash()
 
 
-def test_the_cap_is_a_generation_setting_off_by_default() -> None:
+def test_the_cap_is_a_generation_setting_two_by_default() -> None:
     config = load_config("configs/base.yaml")
-    assert config.generation.max_chunks_per_doc is None
+    assert config.generation.max_chunks_per_doc == 2  # the default since step 4.1b
     data = config.model_dump(mode="json")
-    data["generation"]["max_chunks_per_doc"] = 2
+    data["generation"]["max_chunks_per_doc"] = 3
     assert AppConfig(**data).config_hash() != config.config_hash()
     data["generation"]["max_chunks_per_doc"] = 0
     with pytest.raises(ValueError, match="max_chunks_per_doc"):

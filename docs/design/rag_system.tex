@@ -869,12 +869,12 @@ retrieval:
   fusion: { type: rrf, k: 60 }
   candidates: 40
   query_transform: null              # null | rewrite | multi-query | hyde
-reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2 }
-                                     # none until Step 4.1: a stage that does not run
-                                     # yet is refused, so the config hash stays honest
+reranker: { type: none }            # configs/gpu.yaml: BAAI/bge-reranker-v2-m3, fp16 on
+                                     # GPU (1.3-1.7 s/question); unusable on CPU
 
 generation:
   prompt: answer_v1                  # versioned file in ragkit/generate/prompts/
+  max_chunks_per_doc: 2              # stops one document filling the context
   context_chunks: 5
   context_max_tokens: 3000           # lowest-ranked chunks dropped first; best always kept
   max_answer_tokens: 500
@@ -1751,6 +1751,25 @@ the prompt. Its top score is also the abstention signal: if it is below a thresh
 system answers ``not found in the documents'' without calling the LLM. Calibrate the
 threshold on the dev set by sweeping it and plotting abstention precision against recall
 on the unanswerable subset; choose the operating point deliberately and record it.
+
+\textbf{What was measured (dev, paired against hybrid B2).}
+\begin{itemize}[leftmargin=*]
+  \item The implementation reproduces the BEIR paper's BM25+CE row on SciFact (0.694 against
+        0.688), so the reranker code is correct.
+  \item MS MARCO MiniLM-L-6 lowered SciFact ($-0.050$, significant) and MultiHop-RAG accuracy
+        ($-0.074$). \code{bge-reranker-base} was worse on NFCorpus. \code{bge-reranker-v2-m3} was
+        never worse: level on SciFact and NFCorpus, $+0.072$ on FiQA. A reranker is not an
+        automatic gain over a strong hybrid first stage; it has to be measured per corpus.
+  \item \textbf{One document crowding the context.} With hybrid retrieval, six chunks covered only
+        3.3 articles, and every gold article was in the prompt for 25\% of MultiHop-RAG
+        questions. A cap of two chunks per document raised accuracy from 0.602 to 0.665; with
+        \code{bge-reranker-v2-m3} it reached 0.743 ($+0.141$ [$+0.110$, $+0.172$]; comparison
+        questions $+0.249$). The two effects stack. Half the questions still miss a gold article,
+        which is the case for query decomposition.
+  \item \textbf{Calibrating the threshold costs no LLM calls:} the label is whether a question is
+        unanswerable (MultiHop-RAG null queries, MTRAG unanswerable tasks) and the score is the
+        top reranker score, both available from retrieval alone.
+\end{itemize}
 
 \subsection{Query Transformation (Tier 3)}
 
