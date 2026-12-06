@@ -768,27 +768,34 @@ selects it with \code{type: my-db} in config. The core does not change.
 # ragkit/pipeline.py
 class RAGPipeline:
     def __init__(self, retriever: Retriever, reranker: Reranker, prompt: PromptBuilder,
-                 llm: LLMClient, verifier: CitationVerifier, tracer: Tracer,
+                 llm: LLMClient, verifier: CitationVerifier, tracing: Tracing,
                  cfg: PipelineConfig) -> None: ...
 
     @classmethod
     def from_config(cls, cfg: AppConfig) -> "RAGPipeline": ...   # uses registry.create
 
     async def answer(self, query: Query) -> Answer:
-        with self.tracer.span("retrieve"):
+        trace = self.tracing.start()          # one trace per question: concurrent
+        with trace.span("retrieve"):           # questions never mix their timings
             candidates = await self.retriever.retrieve(query, k=self.cfg.candidates)
-        with self.tracer.span("rerank"):
+        with trace.span("rerank"):
             top = await self.reranker.rerank(query.text, candidates, top_n=self.cfg.context_chunks)
         if not top or top[0].score < self.cfg.abstain_threshold:
             return Answer.not_found(query, evidence=top)
         messages, used = self.prompt.build(query.text, top)   # used: chunks that fit
-        with self.tracer.span("generate"):
+        with trace.span("generate"):
             completion = await self.llm.complete(messages, max_tokens=self.cfg.max_answer_tokens)
-        with self.tracer.span("verify"):
+        with trace.span("verify"):
             cited = {i + 1: sc.chunk for i, sc in enumerate(used)}  # [n] -> chunk
             verification = await self.verifier.verify(completion.text, cited)
-        return Answer.build(query, completion, used, verification, self.tracer.summary())
+        return Answer.build(query, completion, used, verification, trace.summary())
 \end{lstlisting}
+
+Until the reranker exists (Step 4.2), the pipeline abstains only when nothing is retrieved
+or the model replies \code{NOT\_FOUND}; the score threshold applies to reranker scores. An empty
+reply is an error; a reply cut off at the token limit is returned but marked; a citation of a
+source that was not given is dropped and counted. A running process sees documents ingested
+after it started only once it reloads (Section~\ref{sec:api}).
 
 The library is usable without any service:
 \code{pipeline = RAGPipeline.from\_config(load\_config("rag.yaml"))} followed by
@@ -861,6 +868,8 @@ retrieval:
   candidates: 40
   query_transform: null              # null | rewrite | multi-query | hyde
 reranker: { type: cross-encoder, model: cross-encoder/ms-marco-MiniLM-L-6-v2 }
+                                     # none until Step 4.1: a stage that does not run
+                                     # yet is refused, so the config hash stays honest
 
 generation:
   prompt: answer_v1                  # versioned file in ragkit/generate/prompts/
@@ -2353,6 +2362,13 @@ to ship it.
 % ===============================================================
 \section{Services and APIs}\label{sec:api}
 % ===============================================================
+
+\textbf{Seeing new documents.} The API server is a long-running process, but the in-memory
+BM25 index and the opened vector store reflect the index as it was when they were loaded.
+Each collection records an index generation (a counter bumped by every committed ingest
+batch); before a query, the server compares it with the generation it loaded and reloads that
+collection when it has changed. A reload builds the new state first and swaps it in, so
+queries never see a half-loaded index.
 
 \subsection{Endpoints}
 
