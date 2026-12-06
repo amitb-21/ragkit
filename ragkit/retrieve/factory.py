@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Coroutine
 from dataclasses import dataclass, replace
+from typing import Any
 
 from ragkit.config import AppConfig
 from ragkit.embed.factory import build_embedder
@@ -15,6 +17,13 @@ from ragkit.retrieve.search import DenseRetriever, KeywordRetriever
 from ragkit.stores.factory import build_keyword_index, build_vector_store
 
 _log = logging.getLogger(__name__)
+
+
+async def _in_thread[T](work: Coroutine[Any, Any, T]) -> T:
+    """Run store and index calls, which do their work synchronously, in a worker thread, so that
+    the event loop keeps serving other requests meanwhile. They use threading locks, not loop
+    objects, so a loop of their own is safe."""
+    return await asyncio.to_thread(asyncio.run, work)
 
 
 @dataclass(frozen=True)
@@ -29,8 +38,9 @@ class CollectionRetriever:
     A collection is loaded at its first question: its embedder, and a BM25 index rebuilt in memory
     from the stored chunks. Before every question the index generation is compared with the loaded
     one (design 17); when it moved, because another process ingested or deleted documents, the
-    collection is reloaded. The new state is built first and swapped in as a whole, so a question
-    sees the old index or the new one, never a half-loaded one. A reload that fails leaves the old
+    collection is reloaded in a worker thread, so other requests keep being served. The new state
+    is built first and swapped in as a whole, so a question sees the old index or the new one,
+    never a half-loaded one. A reload that fails leaves the old
     state in place and the next question tries again.
     """
 
@@ -59,7 +69,7 @@ class CollectionRetriever:
         loaded = await self._current(collection)
         if loaded is not None and "dense" in self._config.retrieval.sources:
             embedder = await self._embedder(collection)
-            await asyncio.to_thread(asyncio.run, embedder.embed_query("warm up"))
+            await _in_thread(embedder.embed_query("warm up"))
 
     async def _current(self, collection: str) -> _Loaded | None:
         index = self._config.index_name(collection)
@@ -92,15 +102,15 @@ class CollectionRetriever:
 
     async def _load(self, collection: str, index: str) -> Retriever | None:
         config, retrieval = self._config, self._config.retrieval
-        await self._store.refresh(index)
-        chunks = await self._store.list_chunks(index)
+        await _in_thread(self._store.refresh(index))
+        chunks = await _in_thread(self._store.list_chunks(index))
         if not chunks:
             _log.warning("the index %s holds no chunks; has it been ingested?", index)
             return None
         keywords: KeywordIndex | None = None
         if "bm25" in retrieval.sources:
             keywords = build_keyword_index(config)
-            await keywords.upsert(index, chunks)
+            await _in_thread(keywords.upsert(index, chunks))
         if retrieval.sources == ("bm25",):
             assert keywords is not None
             return KeywordRetriever(keywords)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from typing import Any
 
@@ -160,3 +161,44 @@ async def test_collections_with_the_same_embedder_settings_share_one_model(
     await found(retriever, "alpha")
     await retriever.warm("demo")
     assert built == 1
+
+
+async def test_a_reload_does_not_stop_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever else the server does (a health check, another question) keeps being served while
+    a collection is rebuilt, even if the rebuild itself is slow."""
+    config = config_for(tmp_path, "[bm25]")
+    await ingest(config, doc("a.md", "alpha text"))
+    original = retrieve_factory.build_keyword_index
+
+    def slow(cfg: AppConfig) -> Any:
+        index = original(cfg)
+        real = index.upsert
+
+        async def blocking_upsert(name: str, chunks: Any) -> None:
+            time.sleep(0.6)  # CPU-bound work that never yields to the loop
+            await real(name, chunks)
+
+        index.upsert = blocking_upsert
+        return index
+
+    monkeypatch.setattr(retrieve_factory, "build_keyword_index", slow)
+    retriever = CollectionRetriever(config)
+    gaps: list[float] = []
+    stop = asyncio.Event()
+
+    async def ticker() -> None:
+        last = time.perf_counter()
+        while not stop.is_set():
+            await asyncio.sleep(0.01)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    watcher = asyncio.create_task(ticker())
+    await asyncio.sleep(0.05)
+    assert await found(retriever, "alpha") == {"a.md"}  # the first load is a rebuild too
+    stop.set()
+    await watcher
+    assert max(gaps) < 0.25, f"the event loop was stopped for {max(gaps):.2f} s"

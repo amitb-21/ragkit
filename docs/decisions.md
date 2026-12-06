@@ -673,8 +673,8 @@ document differ, the implementation plan wins.
   the old state and is retried by the next question. The generation is read before the rebuild, so
   a save that lands during it triggers another reload. The embedder is not rebuilt, and
   collections with the same embedder settings share one loaded model.
-- Not solved: the BM25 rebuild runs on the event loop, so a very large collection pauses the
-  server while it reloads; moving it to a thread or building it incrementally is a later step.
+- The rebuild (refresh, chunk listing, BM25) runs in a worker thread, so health checks and other
+  collections keep being served during a reload.
 
 ### D83. The HTTP service
 - **Decision:** `ragkit.api.server:app` reads `RAGKIT_CONFIG` (YAML), `.env` and the environment.
