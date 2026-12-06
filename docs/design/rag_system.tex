@@ -684,6 +684,8 @@ class VectorStore(Protocol):
     async def check_embedder(self, index: str, fp: EmbedderFingerprint) -> None: ...
     async def list_chunks(self, index: str) -> list[Chunk]: ...  # rebuilds keyword index
     async def save(self) -> None: ...                            # persist to disk
+    async def generation(self, index: str) -> int: ...           # bumped by each save
+    async def refresh(self) -> None: ...                         # re-read after a change
 
 class KeywordIndex(Protocol):
     async def upsert(self, index: str, chunks: Sequence[Chunk]) -> None: ...
@@ -2368,7 +2370,14 @@ BM25 index and the opened vector store reflect the index as it was when they wer
 Each collection records an index generation (a counter bumped by every committed ingest
 batch); before a query, the server compares it with the generation it loaded and reloads that
 collection when it has changed. A reload builds the new state first and swaps it in, so
-queries never see a half-loaded index.
+queries never see a half-loaded index. Questions that arrive during a reload wait for it; a
+failed reload keeps the old state and is retried. The rebuild runs in a worker thread so a large
+collection does not stall the server. Collections with the same embedder settings share one
+loaded model. \code{/readyz} stays 503 until the default collection and its embedder are loaded.
+
+\textbf{Errors.} Unknown fields, a blank or over-long question, $k$ outside 1--200 and collection
+names containing \code{@} or \code{/} are 422; an LLM failure is 502 without the provider's message;
+\code{stream: true} is 501 until streaming exists (Step 6.1).
 
 \subsection{Endpoints}
 
