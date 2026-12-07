@@ -836,3 +836,19 @@ document differ, the implementation plan wins.
 - Paid-run rule (CLAUDE.md): no paid API runs as per-step checks; verify with fakes, retrieval-only
   benchmarks or local Ollama; a paid run only when a result needs measuring (milestones), after the
   user says yes to the stated cost. This replaces the "under $0.50, go ahead" rule.
+
+### D94. Step 4.3: citation verification
+
+- Two checkers behind `CitationVerifier`: `llm-judge` (one call per answer, JSON verdicts; its own
+  model optional) and `nli` (local cross-encoder, `nli-deberta-v3-base`). A reply that cannot be
+  read is an error (API 502, a failed question in a benchmark), never "supported".
+- A cited sentence is checked against the sources it cites; an uncited one against all sources; one
+  citing only numbers that were not given is unsupported without asking.
+- Policies: `flag` marks, `remove` drops unsupported sentences, `regenerate` asks once more with
+  them named and never a third time. With no supported sentence the answer is not found (design
+  12.4), under every policy.
+- `verifier.type` stays `none` by default. The local runs show the NLI check giving up 10 of 16
+  correct answers; turning a checker on waits for the validated judge (4.4) and a measurement on the
+  real model.
+- `Verification` gained `usage` and `initial` (the first answer's verdicts when a policy changed it).
+  An existing test case that used `nli` as an unknown verifier now uses another name.

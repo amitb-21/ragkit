@@ -329,9 +329,8 @@ class RAGPipeline:
         verification = None
         if self.verifier is not None:
             checked = await self._check(trace, prompt.messages, text, parsed, given, usage)
-            if checked is None:
-                return _not_found(trace, usage, standalone, context, top_score)
             text, parsed, verification = checked
+            # no supported claim, or the model gave up when asked again
             if not any(supported for _, _, supported in verification.sentences):
                 return _not_found(trace, usage, standalone, context, top_score, verification)
         citations: Sequence[Citation] = [_citation(n, given[n]) for n in parsed.cited]
@@ -358,9 +357,9 @@ class RAGPipeline:
         parsed: ParsedAnswer,
         given: Mapping[int, Chunk],
         usage: dict[str, float],
-    ) -> tuple[str, ParsedAnswer, Verification] | None:
+    ) -> tuple[str, ParsedAnswer, Verification]:
         """Verify ``text`` and apply the policy. Returns the answer to give, what it cites and its
-        verification, or ``None`` if the model gave up when asked again. The tokens of the checks
+        verification (no sentences if the model gave up when asked again). The tokens of the checks
         (``verify_*``) and of a second answer are added to ``usage``."""
         assert self.verifier is not None
         with trace.span("verify"):
@@ -390,7 +389,7 @@ class RAGPipeline:
             )
         again = parse_answer(second, len(given))
         if again.not_found:
-            return None
+            return second, again, Verification((), initial=verification.sentences)
         with trace.span("verify_again"):
             rechecked = await self.verifier.verify(second, given)
         _add_usage(usage, rechecked.usage, "verify_")

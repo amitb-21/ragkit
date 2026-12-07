@@ -1,0 +1,6 @@
+# The same verification measurement with the paid model (answers and llm-judge). PAID: run only
+# after the cost from `bench run --estimate` has been approved. The policy is flag; the first
+# answers' faithfulness and the answers the check would give up both come from this one run.
+extends: mh-b2-hybrid.yaml
+generation: { prompt: answer_v1, context_chunks: 6, max_answer_tokens: 300, max_chunks_per_doc: 2 }
+verifier: { type: llm-judge, policy: flag }

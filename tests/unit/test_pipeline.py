@@ -578,6 +578,9 @@ async def test_a_regenerated_reply_that_gives_up_is_not_found() -> None:
     llm = FakeLLM([TWO, "NOT_FOUND"])
     answer = await ask(verified("regenerate", ScriptedVerifier([True, False]), llm))
     assert (answer.status, answer.text) == ("not_found", NOT_FOUND_ANSWER)
+    # what was wrong with the first answer is still on record
+    assert answer.verification is not None and answer.verification.sentences == ()
+    assert [ok for _, _, ok in answer.verification.initial or ()] == [True, False]
 
 
 async def test_the_verifiers_and_the_second_answers_tokens_are_added_to_the_usage() -> None:

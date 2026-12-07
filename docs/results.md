@@ -435,3 +435,37 @@ null queries). It does not catch a question whose topic is in the corpus but who
 (MTRAG's unanswerable tasks); those stay with the model's own `NOT_FOUND`, which abstained on 80%
 of them without rewriting (0.60 with it, n = 15, see the MTRAG section above). The value is for
 the reranker it was measured with; another model's scores mean something else.
+
+## Step 4.3: citation verification (MultiHop-RAG dev, 50 questions, local models, cost $0)
+
+**These numbers show that the verification path works. They are not quality results.** The answers
+and the `llm-judge` verdicts come from llama3.2 (about 3B) through Ollama, which often replies with
+a bare name and citations (`Google [1][2][3].`) although `answer_v1` asks for cited sentences.
+Retrieval is B2 with `max_chunks_per_doc: 2`; configs `configs/bench/mh-verify-*.yaml`.
+
+Faithfulness is the share of sentences the checker calls supported: `before` for the first answer,
+`after` for what is returned. Each checker scores its own policy, so `after` rising is expected and
+says nothing about whether the checker is right.
+
+| Checker, policy | Faithfulness before | after | Answered (of 50) | Correct answers lost | Failed |
+|---|---|---|---|---|---|
+| none (baseline) | - | - | 27 | - (accuracy 0.32, 16 correct) | 0 |
+| NLI, flag | 0.138 (n=27) | 0.622 (n=6) | 6 | 10 | 0 |
+| NLI, remove | 0.138 | 1.000 (n=6) | 6 | 10 | 0 |
+| NLI, regenerate | 0.138 | 1.000 (n=6) | 6 | 8 | 0 |
+| llm-judge, flag | 0.560 (n=21) | 0.784 (n=15) | 15 | 1 | 6 |
+| llm-judge, regenerate | 0.560 | 0.861 (n=12) | 12 | 1 | 7 |
+
+- `before` is taken from the `flag` run of each checker (same first answers). The `regenerate` rows
+  in `eval/results/runs.jsonl` show a higher `faithfulness_before` (0.278, 0.876): they left out the
+  questions whose second reply was NOT_FOUND. Fixed after those runs.
+- Failed: the judge returned a different number of verdicts than sentences. It was 16 and 17 of 50
+  before the request stated the count (runs of 12:15 and 12:19 UTC), 6 and 7 after.
+- The checkers disagree: on the 40 sentences both judged, they agree on 21. The judge accepted 23,
+  NLI accepted 5 of those. Neither is validated; step 4.4 builds the validated judge.
+- NLI rejects the bare-name answers (a name is not a claim it can entail; the port gives the checker
+  no question) and scores each source alone, so a sentence that needs two sources cannot pass.
+- Under every policy an answer with no supported sentence becomes not found. That is where the
+  correct answers are lost.
+- A paid measurement is configured (`mh-verify-openai.yaml`, gpt-6-luna, 50 questions, estimated at
+  most $0.05) and has not been run.
