@@ -298,7 +298,20 @@ class ConversationConfig(_Section):
 
 
 class VerifierConfig(_Section):
+    """Checking that the sources an answer cites support what it says (design 12.4)."""
+
     type: str = "none"  # none | nli | llm-judge
+    policy: Literal["flag", "remove", "regenerate"] = (
+        "flag"  # what to do with unsupported sentences
+    )
+    llm: LLMConfig | None = None  # llm-judge: its own model (a local one, say); None: the answer's
+    nli_model: str = "cross-encoder/nli-deberta-v3-base"
+    nli_threshold: float = Field(
+        default=0.5, ge=0, le=1
+    )  # entailment probability to count as supported
+    nli_batch_size: int = Field(default=16, gt=0)
+    nli_max_length: int = Field(default=512, gt=0)
+    nli_device: str = "auto"  # auto: cuda if torch can see a GPU, else cpu
 
 
 class CacheConfig(_Section):

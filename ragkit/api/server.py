@@ -36,6 +36,7 @@ from ragkit.api.schemas import (
 from ragkit.config import AppConfig, load_runtime_config
 from ragkit.conversation.sessions import SessionAccessError
 from ragkit.generate.llm.base import LLMError
+from ragkit.generate.verify import VerificationError
 from ragkit.models import Query
 from ragkit.pipeline import RAGPipeline
 
@@ -128,6 +129,11 @@ def create_app(*, config: AppConfig | None = None, pipeline: RAGPipeline | None 
         except SessionAccessError as error:
             raise HTTPException(
                 status_code=403, detail="that session belongs to another user"
+            ) from error
+        except VerificationError as error:
+            _log.error("the answer could not be verified: %s", error)
+            raise HTTPException(
+                status_code=502, detail="the answer could not be verified"
             ) from error
         except LLMError as error:
             _log.error("the LLM request failed: %s", error)  # the provider's words stay in the log

@@ -119,6 +119,11 @@ class Citation:
 class Verification:
     # One entry per answer sentence: (text, cited source numbers, supported by those sources).
     sentences: Sequence[tuple[str, tuple[int, ...], bool]] = ()
+    # What the check itself used (tokens, cost_usd), when it called a model that charges.
+    usage: Mapping[str, float] = field(default_factory=dict)
+    # The first answer's sentences when a policy changed the answer (removed some, or asked again);
+    # ``sentences`` are then those of the answer returned. None if the answer is what was generated.
+    initial: Sequence[tuple[str, tuple[int, ...], bool]] | None = None
 
 
 @dataclass(frozen=True)

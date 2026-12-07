@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from ragkit.cli import app
 from ragkit.config import AppConfig, load_config
+from ragkit.generate.citations import cited_numbers
 from ragkit.generate.context import PromptBuilder
 from ragkit.generate.llm.base import MeteredCompletion
 from ragkit.generate.llm.fake import FakeLLM
@@ -327,7 +328,7 @@ async def test_user_groups_are_refused_until_access_control_exists(tmp_path: Pat
     ("extra", "message"),
     [
         ("reranker: { type: colbert }\n", "unknown reranker"),
-        ("verifier: { type: nli }\n", "unknown verifier"),
+        ("verifier: { type: vibes }\n", "unknown verifier"),
         ("retrieval: { query_transform: hyde }\n", "query_transform"),
     ],
 )
@@ -466,3 +467,138 @@ def test_a_threshold_without_a_reranker_is_refused_not_ignored(tmp_path: Path) -
     config = load_config(write_config(tmp_path, "generation: { abstain_threshold: 0.3 }\n"))
     with pytest.raises(ValueError, match=r"abstain_threshold.*reranker"):
         RAGPipeline.from_config(config, llm=FakeLLM([]), sessions=False)
+
+
+# --- citation verification policies (step 4.3) ------------------------------------------------
+
+
+class ScriptedVerifier:
+    """Verdicts per call, one list per answer; records what it was asked and charges tokens."""
+
+    def __init__(self, *verdicts: list[bool]) -> None:
+        self.verdicts = list(verdicts)
+        self.answers: list[str] = []
+        self.cited: list[dict[int, Chunk]] = []
+
+    async def verify(self, answer: str, cited: Mapping[int, Chunk]) -> Verification:
+        from ragkit.generate.verify import split_sentences
+
+        self.answers.append(answer)
+        self.cited.append(dict(cited))
+        flags = self.verdicts.pop(0)
+        sentences = split_sentences(answer)
+        assert len(flags) == len(sentences), (flags, sentences)
+        marked = tuple(
+            (s, tuple(cited_numbers(s)), ok) for s, ok in zip(sentences, flags, strict=True)
+        )
+        return Verification(
+            marked, usage={"input_tokens": 10.0, "output_tokens": 2.0, "cost_usd": 0.5}
+        )
+
+
+def verified(policy: str, verifier: ScriptedVerifier, llm: FakeLLM, **parts: Any) -> RAGPipeline:
+    prompt = PromptBuilder(WordTokenizer(), context_chunks=3, context_max_tokens=3000)
+    settings = PipelineConfig(
+        candidates=7, context_chunks=3, max_answer_tokens=50, verify_policy=policy
+    )
+    return RAGPipeline(
+        FakeRetriever(ranked(1, 2, 3)), prompt, llm, settings, verifier=verifier, **parts
+    )
+
+
+TWO = "Within 3 days [1]. Interns get ten [2]."
+
+
+async def test_flag_keeps_the_answer_and_marks_sentences_and_citations() -> None:
+    verifier = ScriptedVerifier([True, False])
+    answer = await ask(verified("flag", verifier, FakeLLM([TWO])))
+    assert answer.status == "answered" and answer.text == TWO
+    assert [ok for _, _, ok in answer.verification.sentences] == [True, False]  # type: ignore[union-attr]
+    assert {c.n: c.supported for c in answer.citations} == {1: True, 2: False}
+    assert answer.verification.initial is None  # type: ignore[union-attr]  # nothing was changed
+    assert [c.chunk_id for c in verifier.cited[0].values()] == ["c1", "c2", "c3"]  # all given
+
+
+async def test_a_citation_is_supported_if_any_sentence_citing_it_is() -> None:
+    verifier = ScriptedVerifier([True, False])
+    answer = await ask(verified("flag", verifier, FakeLLM(["One [1]. Two [1]."])))
+    assert {c.n: c.supported for c in answer.citations} == {1: True}
+
+
+async def test_remove_drops_unsupported_sentences_and_keeps_what_the_check_said() -> None:
+    verifier = ScriptedVerifier([True, False])
+    answer = await ask(verified("remove", verifier, FakeLLM([TWO])))
+    assert answer.status == "answered" and answer.text == "Within 3 days [1]."
+    assert [c.n for c in answer.citations] == [1]  # [2] no longer appears
+    assert [ok for _, _, ok in answer.verification.sentences] == [True]  # type: ignore[union-attr]
+    assert [ok for _, _, ok in answer.verification.initial] == [True, False]  # type: ignore[union-attr]
+
+
+async def test_when_nothing_is_supported_the_answer_is_not_found_whatever_the_policy() -> None:
+    for policy in ("flag", "remove", "regenerate"):
+        verifier = ScriptedVerifier([False, False], [False, False])
+        llm = FakeLLM([TWO, TWO])
+        answer = await ask(verified(policy, verifier, llm))
+        assert (answer.status, answer.text) == ("not_found", NOT_FOUND_ANSWER), policy
+        assert list(answer.citations) == []
+        assert answer.verification is not None and answer.context  # what was said and shown
+        assert answer.usage["input_tokens"] > 0
+
+
+async def test_regenerate_asks_once_more_with_the_unsupported_sentences_named() -> None:
+    verifier = ScriptedVerifier([True, False], [True])
+    llm = FakeLLM([TWO, "Within 3 days [1]."])
+    answer = await ask(verified("regenerate", verifier, llm))
+    assert answer.status == "answered" and answer.text == "Within 3 days [1]."
+    assert len(llm.calls) == 2
+    feedback = " ".join(m.content for m in llm.calls[1])
+    assert "Interns get ten [2]." in feedback and "not supported" in feedback.lower()
+    assert "Within 3 days [1]." in feedback  # the first answer is in the conversation
+    assert [ok for _, _, ok in answer.verification.initial] == [True, False]  # type: ignore[union-attr]
+    assert [ok for _, _, ok in answer.verification.sentences] == [True]  # type: ignore[union-attr]
+
+
+async def test_regenerate_does_not_ask_when_everything_is_supported() -> None:
+    llm = FakeLLM([TWO])
+    answer = await ask(verified("regenerate", ScriptedVerifier([True, True]), llm))
+    assert answer.text == TWO and len(llm.calls) == 1
+    assert answer.verification.initial is None  # type: ignore[union-attr]
+
+
+async def test_regenerate_asks_only_once_and_flags_what_is_still_unsupported() -> None:
+    verifier = ScriptedVerifier([False, True], [True, False])
+    llm = FakeLLM([TWO, "Again [1]. Still wrong [2]."])
+    answer = await ask(verified("regenerate", verifier, llm))
+    assert len(llm.calls) == 2  # not a third time
+    assert answer.text == "Again [1]. Still wrong [2]."
+    assert [ok for _, _, ok in answer.verification.sentences] == [True, False]  # type: ignore[union-attr]
+
+
+async def test_a_regenerated_reply_that_gives_up_is_not_found() -> None:
+    llm = FakeLLM([TWO, "NOT_FOUND"])
+    answer = await ask(verified("regenerate", ScriptedVerifier([True, False]), llm))
+    assert (answer.status, answer.text) == ("not_found", NOT_FOUND_ANSWER)
+
+
+async def test_the_verifiers_and_the_second_answers_tokens_are_added_to_the_usage() -> None:
+    llm = FakeLLM([TWO, "Within 3 days [1]."])
+    answer = await ask(verified("regenerate", ScriptedVerifier([True, False], [True]), llm))
+    assert (
+        answer.usage["verify_input_tokens"] == 20.0 and answer.usage["verify_output_tokens"] == 4.0
+    )
+    assert answer.usage["verify_cost_usd"] == 1.0
+    first = FakeLLM([TWO])
+    single = await ask(verified("flag", ScriptedVerifier([True, True]), first))
+    assert single.usage["verify_input_tokens"] == 10.0
+    assert answer.usage["input_tokens"] > single.usage["input_tokens"]  # two answers' prompts
+
+
+async def test_without_a_verifier_nothing_is_marked_and_the_policy_is_moot() -> None:
+    answer = await ask(pipeline(ranked(1, 2), FakeLLM(["Yes [1]."])))
+    assert answer.verification is None
+    assert all(c.supported is None for c in answer.citations)
+
+
+def test_a_policy_must_be_one_of_the_three() -> None:
+    with pytest.raises(ValueError, match="verify_policy"):
+        PipelineConfig(verify_policy="shred")

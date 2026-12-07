@@ -256,6 +256,13 @@ def _print_answer(answer: Answer) -> None:
     for cited in answer.citations:
         where = " > ".join(part for part in (cited.title, cited.section) if part)
         typer.echo(f"[{cited.n}] {where}  [{cited.doc_id} chars {cited.start}-{cited.end}]")
+    if answer.verification is not None:
+        doubted = [text for text, _, supported in answer.verification.sentences if not supported]
+        if doubted:
+            typer.echo("")
+            typer.echo("not supported by the sources:")
+            for text in doubted:
+                typer.echo(f"- {text}")
     typer.echo("")
     typer.echo(f"status: {answer.status}   trace: {answer.trace_id[:12]}")
     timings = ", ".join(f"{name} {ms:.0f}" for name, ms in answer.timings_ms.items())

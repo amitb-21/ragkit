@@ -137,7 +137,7 @@ def test_new_types_have_the_agreed_fields() -> None:
         "end",
         "supported",
     ]
-    assert names(Verification) == ["sentences"]
+    assert names(Verification) == ["sentences", "usage", "initial"]
     assert names(Answer) == [
         "status",
         "text",

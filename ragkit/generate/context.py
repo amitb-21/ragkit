@@ -45,15 +45,15 @@ def source_title(chunk: Chunk) -> str:
     return header.removesuffix(f" > {section}") if header.endswith(f" > {section}") else ""
 
 
-def _contain(text: str) -> str:
+def contain_source_text(text: str) -> str:
     """Source text must not be able to close the source block and pose as instructions."""
     return _SOURCES_TAG.sub(r"(\1sources)", text)
 
 
 def _format_source(number: int, chunk: Chunk) -> str:
-    header = _contain(" ".join(source_header(chunk).split()))
+    header = contain_source_text(" ".join(source_header(chunk).split()))
     label = f"[{number}] ({header})" if header else f"[{number}]"
-    return f"{label} {_contain(chunk.text)}"
+    return f"{label} {contain_source_text(chunk.text)}"
 
 
 class PromptBuilder:
@@ -90,8 +90,8 @@ class PromptBuilder:
         lines = ["Earlier in this conversation (context for the question, not a source):"]
         for turn in history:
             answer = " ".join(_CITATION_MARK.sub("", turn.answer).split())
-            lines.append(f"User: {_contain(' '.join(turn.question.split()))}")
-            lines.append(f"Assistant: {_contain(answer)}")
+            lines.append(f"User: {contain_source_text(' '.join(turn.question.split()))}")
+            lines.append(f"Assistant: {contain_source_text(answer)}")
         return "\n".join(lines)
 
     def _within_cap(self, ranked: Sequence[ScoredChunk]) -> list[ScoredChunk]:

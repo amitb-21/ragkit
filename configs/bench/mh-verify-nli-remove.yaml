@@ -1,0 +1,3 @@
+# As mh-verify-nli-flag.yaml with the policy remove.
+extends: mh-verify-nli-flag.yaml
+verifier: { policy: remove }

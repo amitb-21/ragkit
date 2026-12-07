@@ -202,6 +202,12 @@ def _mutate(value: Any, path: tuple[str, ...]) -> Any:
         return 448
     if path == ("generation", "max_chunks_per_doc"):
         return 3  # the default is 2: another number is a change
+    if path == ("verifier", "policy"):
+        return "remove"
+    if path == ("verifier", "llm"):
+        return {"model": "another-model"}  # off (None) by default
+    if path == ("verifier", "nli_threshold"):
+        return 0.75
     if path == ("generation", "abstain_threshold"):
         return 0.5  # off (None) by default: a number is a change
     if isinstance(value, bool):

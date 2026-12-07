@@ -20,6 +20,7 @@ from ragkit.config import AppConfig, load_config
 from ragkit.generate.context import PromptBuilder
 from ragkit.generate.llm.base import LLMError
 from ragkit.generate.llm.fake import FakeLLM
+from ragkit.generate.verify import LLMVerifier
 from ragkit.models import Chunk, Completion, Message, Query, ScoredChunk
 from ragkit.pipeline import PipelineConfig, RAGPipeline
 from ragkit.tokenize import WordTokenizer
@@ -180,6 +181,16 @@ def test_an_llm_failure_is_a_502_that_does_not_repeat_what_the_provider_said() -
         done = client.post("/v1/ask", json={"question": "q?"})
     assert done.status_code == 502
     assert "sk-secret" not in done.text and "upstream" not in done.text
+
+
+def test_an_answer_that_cannot_be_verified_is_a_502_not_an_unchecked_answer() -> None:
+    pipeline = build(FakeRetriever(), FakeLLM(["Yes [1].", "no verdict here"]))
+    pipeline.verifier = LLMVerifier(pipeline.llm)
+    with TestClient(create_app(config=AppConfig(), pipeline=pipeline)) as client:
+        wait_ready(client)
+        done = client.post("/v1/ask", json={"question": "q?"})
+    assert done.status_code == 502 and "verified" in done.json()["detail"]
+    assert "Yes [1]." not in done.text
 
 
 # --- /v1/search -------------------------------------------------------------------------------

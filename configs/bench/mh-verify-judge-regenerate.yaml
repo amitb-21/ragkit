@@ -1,0 +1,3 @@
+# As mh-verify-judge-flag.yaml with the policy regenerate.
+extends: mh-verify-judge-flag.yaml
+verifier: { policy: regenerate }

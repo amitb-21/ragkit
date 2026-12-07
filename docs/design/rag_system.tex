@@ -878,7 +878,7 @@ generation:
   context_chunks: 5
   context_max_tokens: 3000           # lowest-ranked chunks dropped first; best always kept
   max_answer_tokens: 500
-  abstain_threshold: 0.15            # calibrated on the dev split
+  abstain_threshold: null            # needs a reranker; gpu.yaml: 0.046 (dev-calibrated)
 llm:                                 # OpenAI by default; configs/ollama.yaml for local
   type: openai-compatible            # works with hosted APIs, vLLM, and Ollama
   base_url: https://api.openai.com/v1
@@ -1769,6 +1769,16 @@ on the unanswerable subset; choose the operating point deliberately and record i
   \item \textbf{Calibrating the threshold costs no LLM calls:} the label is whether a question is
         unanswerable (MultiHop-RAG null queries, MTRAG unanswerable tasks) and the score is the
         top reranker score, both available from retrieval alone.
+  \item \textbf{Calibrated result.} On MultiHop-RAG dev the \code{bge-reranker-v2-m3} top score
+        separates null queries almost perfectly (AUROC 0.991). The chosen threshold, 0.046,
+        catches 72\% of null queries, 96\% of its abstentions are right, and it gives up on 0.4\%
+        of answerable questions; replayed accuracy is unchanged (0.742 against 0.743), and 9\% of
+        questions are answered without an LLM call. A looser threshold (0.195) caught 98\% but
+        lowered accuracy to 0.730, because the LLM already refuses 89 of 90 null queries.
+  \item \textbf{What it cannot catch.} On MTRAG the same score does not separate unanswerable tasks
+        (AUROC 0.574): their topic is in the corpus but the specific answer is not. The threshold
+        filters questions with no relevant passage; questions with relevant passages but no answer
+        stay with the model's own \code{NOT\_FOUND}.
 \end{itemize}
 
 \subsection{Query Transformation (Tier 3)}

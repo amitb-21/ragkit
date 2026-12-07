@@ -1,0 +1,3 @@
+# As mh-verify-nli-flag.yaml with the policy regenerate.
+extends: mh-verify-nli-flag.yaml
+verifier: { policy: regenerate }

@@ -15,12 +15,21 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from ragkit import registry
 from ragkit.config import AppConfig
-from ragkit.generate.citations import parse_answer
+from ragkit.generate.citations import ParsedAnswer, parse_answer
 from ragkit.generate.context import PromptBuilder, source_title
 from ragkit.generate.llm.base import MeteredCompletion
-from ragkit.models import Answer, Chunk, Citation, Completion, Condensed, Query, Turn
+from ragkit.models import (
+    Answer,
+    Chunk,
+    Citation,
+    Completion,
+    Condensed,
+    Message,
+    Query,
+    Turn,
+    Verification,
+)
 from ragkit.obs.tracing import Trace, Tracer
 from ragkit.ports import (
     CitationVerifier,
@@ -44,6 +53,13 @@ class PipelineConfig:
     max_answer_tokens: int = 500
     temperature: float = 0.0
     abstain_threshold: float | None = None  # best reranker score below this: no LLM call
+    verify_policy: str = "flag"  # flag | remove | regenerate: what to do with unsupported sentences
+
+    def __post_init__(self) -> None:
+        if self.verify_policy not in ("flag", "remove", "regenerate"):
+            raise ValueError(
+                f"verify_policy must be flag, remove or regenerate, got {self.verify_policy!r}"
+            )
 
 
 def _citation(number: int, chunk: Chunk) -> Citation:
@@ -74,6 +90,7 @@ def _not_found(
     standalone: str = "",
     context: Sequence[Chunk] = (),
     top_score: float | None = None,
+    verification: Verification | None = None,
 ) -> Answer:
     return Answer(
         status="not_found",
@@ -84,7 +101,29 @@ def _not_found(
         standalone_question=standalone,
         top_score=top_score,
         context=context,
+        verification=verification,
     )
+
+
+def _supported(citations: Sequence[Citation], verification: Verification) -> list[Citation]:
+    """A citation is supported if at least one sentence that cites it is."""
+    verdicts: dict[int, bool] = {}
+    for _, numbers, supported in verification.sentences:
+        for n in numbers:
+            verdicts[n] = verdicts.get(n, False) or supported
+    return [replace(c, supported=verdicts.get(c.n)) for c in citations]
+
+
+def _add_usage(usage: dict[str, float], more: Mapping[str, float], prefix: str = "") -> None:
+    for name, value in more.items():
+        usage[prefix + name] = usage.get(prefix + name, 0) + value
+
+
+_FEEDBACK = """Some sentences of your answer are not supported by the sources:
+{sentences}
+
+Answer the question again using only what the sources state, citing them as before. Leave out
+anything they do not support. If they do not contain the answer, reply exactly: NOT_FOUND"""
 
 
 def _condense_usage(condensed: Condensed) -> dict[str, float]:
@@ -141,6 +180,7 @@ class RAGPipeline:
         keeps rewriting, for callers that pass each question's history themselves."""
         # The composition root: the only place here that knows how adapters are built.
         from ragkit.generate.llm.factory import build_llm
+        from ragkit.generate.verify import build_verifier
         from ragkit.retrieve.factory import CollectionRetriever
         from ragkit.retrieve.rerank import build_reranker
 
@@ -150,9 +190,6 @@ class RAGPipeline:
                 "generation.abstain_threshold needs a reranker (reranker.type is none): without "
                 "one there are no scores to compare it with; remove it or set a reranker"
             )
-        verifier: CitationVerifier | None = None
-        if config.verifier.type != "none":
-            verifier = registry.create("verifier", config.verifier.model_dump())
         prompt = PromptBuilder(
             create_tokenizer(config.chunker.tokenizer),
             version=config.generation.prompt,
@@ -165,8 +202,10 @@ class RAGPipeline:
             context_chunks=config.generation.context_chunks,
             max_answer_tokens=config.generation.max_answer_tokens,
             abstain_threshold=config.generation.abstain_threshold,
+            verify_policy=config.verifier.policy,
         )
         client = llm if llm is not None else build_llm(config.llm)
+        verifier = build_verifier(config.verifier, client)
         store: SessionStore | None = None
         condenser: QuestionCondenser | None = None
         talk = config.conversation
@@ -287,11 +326,17 @@ class RAGPipeline:
                 len(prompt.sources),
             )
         given = {n: source.chunk for n, source in enumerate(prompt.sources, start=1)}
-        citations: Sequence[Citation] = [_citation(n, given[n]) for n in parsed.cited]
         verification = None
         if self.verifier is not None:
-            with trace.span("verify"):
-                verification = await self.verifier.verify(text, given)
+            checked = await self._check(trace, prompt.messages, text, parsed, given, usage)
+            if checked is None:
+                return _not_found(trace, usage, standalone, context, top_score)
+            text, parsed, verification = checked
+            if not any(supported for _, _, supported in verification.sentences):
+                return _not_found(trace, usage, standalone, context, top_score, verification)
+        citations: Sequence[Citation] = [_citation(n, given[n]) for n in parsed.cited]
+        if verification is not None:
+            citations = _supported(citations, verification)
         return Answer(
             status="answered",
             text=text,
@@ -304,3 +349,49 @@ class RAGPipeline:
             top_score=top_score,
             context=context,
         )
+
+    async def _check(
+        self,
+        trace: Trace,
+        messages: Sequence[Message],
+        text: str,
+        parsed: ParsedAnswer,
+        given: Mapping[int, Chunk],
+        usage: dict[str, float],
+    ) -> tuple[str, ParsedAnswer, Verification] | None:
+        """Verify ``text`` and apply the policy. Returns the answer to give, what it cites and its
+        verification, or ``None`` if the model gave up when asked again. The tokens of the checks
+        (``verify_*``) and of a second answer are added to ``usage``."""
+        assert self.verifier is not None
+        with trace.span("verify"):
+            verification = await self.verifier.verify(text, given)
+        _add_usage(usage, verification.usage, "verify_")
+        unsupported = [s for s, _, supported in verification.sentences if not supported]
+        policy = self.config.verify_policy
+        if not unsupported or policy == "flag":
+            return text, parsed, verification
+        if policy == "remove":
+            kept = tuple(item for item in verification.sentences if item[2])
+            shorter = " ".join(sentence for sentence, _, _ in kept)
+            changed = Verification(kept, initial=verification.sentences)
+            return shorter, parse_answer(shorter, len(given)), changed
+        feedback = _FEEDBACK.format(sentences="\n".join(f"- {s}" for s in unsupported))
+        with trace.span("regenerate"):
+            completion = await self.llm.complete(
+                [*messages, Message("assistant", text), Message("user", feedback)],
+                max_tokens=self.config.max_answer_tokens,
+                temperature=self.config.temperature,
+            )
+        _add_usage(usage, _usage(completion))
+        second = completion.text.strip()
+        if not second:
+            raise ValueError(
+                f"the LLM sent an empty reply (finish reason: {completion.finish_reason!r})"
+            )
+        again = parse_answer(second, len(given))
+        if again.not_found:
+            return None
+        with trace.span("verify_again"):
+            rechecked = await self.verifier.verify(second, given)
+        _add_usage(usage, rechecked.usage, "verify_")
+        return second, again, replace(rechecked, initial=verification.sentences)

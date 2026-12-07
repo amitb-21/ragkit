@@ -1,0 +1,3 @@
+# As mh-verify-nli-flag.yaml, checked by llama3.2 itself (llm-judge).
+extends: mh-verify-nli-flag.yaml
+verifier: { type: llm-judge }

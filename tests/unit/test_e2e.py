@@ -48,6 +48,10 @@ class Oracle:
         self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0
     ) -> Completion:
         self.calls += 1
+        if messages[0].content.startswith("You check whether"):  # the llm-judge verifier
+            claims = messages[1].content.split("Sentences:")[1].strip().splitlines()
+            verdicts = json.dumps({"verdicts": [True] * len(claims)})
+            return MeteredCompletion(verdicts, 40, 3, "oracle", "stop", cost_usd=self.cost)
         question = messages[1].content.rsplit("Question: ", 1)[1]
         if question in self.fail:
             raise self.fail[question]
@@ -205,6 +209,50 @@ async def test_the_best_reranker_score_is_recorded_for_each_question(
     result = await run(adapter, config, Oracle(adapter), tmp_path)
     scored = [line for line in outputs(result) if line["context"]]
     assert scored and all(line["top_score"] >= 0 for line in scored)
+
+
+async def test_a_verified_run_records_the_verdicts_faithfulness_and_the_checks_cost(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    plain = await run(adapter, make_config(tmp_path), Oracle(adapter, cost=0.001), tmp_path)
+    assert all(line["verification"] is None for line in outputs(plain))
+    assert "faithfulness" not in plain.record.metrics
+    config = make_config(tmp_path, "verifier: { type: llm-judge }\n")
+    llm = Oracle(adapter, cost=0.001)
+    result = await run(adapter, config, llm, tmp_path)
+    answered = [line for line in outputs(result) if line["status"] == "answered"]
+    assert answered
+    for line in answered:
+        sentences = line["verification"]["sentences"]
+        assert sentences and all(ok for _, _, ok in sentences)
+        assert line["verification"]["initial"] is None
+        assert line["metrics"]["faithfulness"] == 1.0
+        assert line["metrics"]["faithfulness_before"] == 1.0
+        assert line["input_tokens"] == 100 + 40 and line["output_tokens"] == 7 + 3
+        assert line["cost_usd"] == pytest.approx(0.002)  # the answer and its check
+    assert result.record.metrics["faithfulness"].mean == 1.0
+    assert result.record.input_tokens > plain.record.input_tokens
+
+
+async def test_the_estimate_counts_the_verifiers_calls(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    base = make_config(tmp_path, "generation: { max_answer_tokens: 50 }\n", prices=PRICES)
+    without = await e2e.estimate_cost(adapter, base, split="all", limit=5)
+    check = "generation: { max_answer_tokens: 50 }\nverifier: { type: llm-judge }\n"
+    flagged = await e2e.estimate_cost(
+        adapter, make_config(tmp_path, check, prices=PRICES), split="all", limit=5
+    )
+    assert flagged.input_tokens > without.input_tokens
+    assert flagged.output_tokens > without.output_tokens
+    again = (
+        "generation: { max_answer_tokens: 50 }\nverifier: { type: llm-judge, policy: regenerate }\n"
+    )
+    regenerated = await e2e.estimate_cost(
+        adapter, make_config(tmp_path, again, prices=PRICES), split="all", limit=5
+    )
+    assert regenerated.input_tokens > flagged.input_tokens
+    assert regenerated.output_tokens > flagged.output_tokens
 
 
 async def test_a_per_document_cap_shows_in_what_reached_the_prompt(
@@ -434,3 +482,21 @@ def test_the_run_command_prints_per_type_accuracy_and_retrieval(
         assert text in done.output
     assert "-limit6" in done.output  # a partial run says so in its name
     assert (tmp_path / "results" / "runs.jsonl").is_file()
+
+
+async def test_an_unusable_verifier_reply_fails_that_question_only(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    class Mumbling(Oracle):
+        async def complete(
+            self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0
+        ) -> Completion:
+            if messages[0].content.startswith("You check whether"):
+                return MeteredCompletion("hard to say", 40, 3, "oracle", "stop")
+            return await super().complete(messages, max_tokens=max_tokens)
+
+    config = make_config(tmp_path, "verifier: { type: llm-judge }\n")
+    result = await run(adapter, config, Mumbling(adapter), tmp_path)
+    failed = [line for line in outputs(result) if line["error"]]
+    assert failed and all("verif" in line["error"] for line in failed)
+    assert result.errors == len(failed) and result.record.n_questions == 14

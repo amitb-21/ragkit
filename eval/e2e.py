@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,6 +28,7 @@ from eval.stats import bootstrap_ci
 from ragkit.config import AppConfig
 from ragkit.generate.llm.base import BaseLLMClient, LLMError, Usage
 from ragkit.generate.llm.factory import build_llm
+from ragkit.generate.verify import VerificationError
 from ragkit.models import Answer, Document, Query, ScoredChunk, Turn
 from ragkit.pipeline import RAGPipeline
 from ragkit.ports import LLMClient, Retriever
@@ -35,6 +36,7 @@ from ragkit.tokenize import create_tokenizer
 
 TOKEN_MARGIN = 1.3  # our tokenizer's count is not the provider's: leave room in an estimate
 SHOWN = 10  # retrieved chunks written to the outputs
+VERIFY_REPLY_TOKENS = 400  # a verdict per sentence: at most about 30 sentences
 CONDENSE_PROMPT_TOKENS = 150  # the condensing prompt's own text, in an estimate
 # A refusal that asking again cannot fix: stop the run instead of paying for every question.
 FATAL_STATUSES = frozenset({400, 401, 403, 404})
@@ -219,6 +221,10 @@ async def estimate_cost(
     tokenizer = create_tokenizer(config.chunker.tokenizer)
     gate = asyncio.Semaphore(concurrency)
 
+    answer_limit = config.generation.max_answer_tokens
+    checks = config.verifier.type == "llm-judge"
+    again = checks and config.verifier.policy == "regenerate"
+
     async def prompt_tokens(item: EvalItem) -> tuple[int, bool]:
         history = _history(adapter, item) or []
         async with gate:
@@ -234,6 +240,13 @@ async def estimate_cost(
             earlier = history[-setup.pipeline.history_turns :]
             text = "\n".join(f"User: {t.question}\nAssistant: {t.answer}" for t in earlier)
             tokens += CONDENSE_PROMPT_TOKENS + tokenizer.count(f"{text}\n{item.question}")
+        # An LLM verifier reads the sources again with the answer; regenerating sends the prompt
+        # and the first answer back, and the second answer is checked too.
+        if checks:
+            check = sum(tokenizer.count(m.content) for m in built.messages) + answer_limit
+            tokens += check
+            if again:
+                tokens += check + 2 * answer_limit + check
         return tokens, condenses
 
     try:
@@ -241,7 +254,12 @@ async def estimate_cost(
     finally:
         await setup.pipeline.aclose()
     input_tokens = math.ceil(sum(tokens for tokens, _ in counted) * TOKEN_MARGIN)
-    output_tokens = len(setup.items) * config.generation.max_answer_tokens
+    per_question = answer_limit
+    if checks:
+        per_question += VERIFY_REPLY_TOKENS
+        if again:
+            per_question += answer_limit + VERIFY_REPLY_TOKENS
+    output_tokens = len(setup.items) * per_question
     output_tokens += sum(c for _, c in counted) * config.conversation.condense_max_tokens
     return Estimate(
         len(setup.items), input_tokens, output_tokens, _price(config, input_tokens, output_tokens)
@@ -269,6 +287,7 @@ async def _answer_one(
         "retrieved": [],
         "context": [],
         "top_score": None,
+        "verification": None,
         "metrics": {},
         "timings_ms": {},
         "input_tokens": 0,
@@ -292,6 +311,10 @@ async def _answer_one(
             line["error"] = str(error)
             line["retrieved"] = _retrieved(setup.recorder.last.get())
             return line
+        except VerificationError as error:
+            line["error"] = f"verification failed: {error}"
+            line["retrieved"] = _retrieved(setup.recorder.last.get())
+            return line
     retrieved = setup.recorder.last.get()
     line.update(
         answer=answer.text,
@@ -303,18 +326,54 @@ async def _answer_one(
             {"n": n, "doc_id": c.doc_id, "chunk_id": c.chunk_id}
             for n, c in enumerate(answer.context, start=1)
         ],
-        metrics={**adapter.score(item, answer), **adapter.score_retrieval(item, retrieved)},
+        metrics={
+            **adapter.score(item, answer),
+            **adapter.score_retrieval(item, retrieved),
+            **_faithfulness(answer),
+        },
+        verification=_verification(answer),
         timings_ms=dict(answer.timings_ms),
         standalone=answer.standalone_question,
-        input_tokens=int(
-            answer.usage.get("input_tokens", 0) + answer.usage.get("condense_input_tokens", 0)
-        ),
-        output_tokens=int(
-            answer.usage.get("output_tokens", 0) + answer.usage.get("condense_output_tokens", 0)
-        ),
+        input_tokens=int(_tokens(answer.usage, "input_tokens")),
+        output_tokens=int(_tokens(answer.usage, "output_tokens")),
         cost_usd=_cost(answer.usage),
     )
     return line
+
+
+def _tokens(usage: Mapping[str, float], name: str) -> float:
+    """Of the answer, of rewriting the question and of checking the answer."""
+    return sum(usage.get(prefix + name, 0) for prefix in ("", "condense_", "verify_"))
+
+
+def _share(sentences: Sequence[tuple[str, tuple[int, ...], bool]]) -> float:
+    return sum(supported for _, _, supported in sentences) / len(sentences)
+
+
+def _faithfulness(answer: Answer) -> dict[str, float]:
+    """The share of sentences the verifier calls supported: of the answer first generated
+    (``faithfulness_before``) and of the one returned (``faithfulness``, only when it makes claims).
+    The verifier judges itself, so these say what a policy did, not how right the verifier is."""
+    verification = answer.verification
+    if verification is None:
+        return {}
+    first = verification.initial if verification.initial is not None else verification.sentences
+    metrics = {"faithfulness_before": _share(first)} if first else {}
+    if answer.status == "answered" and verification.sentences:
+        metrics["faithfulness"] = _share(verification.sentences)
+    return metrics
+
+
+def _verification(answer: Answer) -> dict[str, Any] | None:
+    v = answer.verification
+    if v is None:
+        return None
+    return {
+        "sentences": [[text, list(numbers), ok] for text, numbers, ok in v.sentences],
+        "initial": None
+        if v.initial is None
+        else [[text, list(numbers), ok] for text, numbers, ok in v.initial],
+    }
 
 
 def _cost(usage: Any) -> float | None:
@@ -322,6 +381,8 @@ def _cost(usage: Any) -> float | None:
     parts = [usage.get("cost_usd")]
     if "condense_input_tokens" in usage:
         parts.append(usage.get("condense_cost_usd"))
+    if "verify_input_tokens" in usage:
+        parts.append(usage.get("verify_cost_usd"))
     return None if any(part is None for part in parts) else float(sum(parts))
 
 

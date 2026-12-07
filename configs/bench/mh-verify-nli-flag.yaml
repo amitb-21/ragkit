@@ -1,0 +1,17 @@
+# Step 4.3, verification on MultiHop-RAG with local models only (nothing is paid): answers by
+# llama3.2 through Ollama, with full cited sentences (answer_v1, so that there are sentences to
+# check), retrieval as B2 with the cap, checked by the NLI model. The other mh-verify-* configs change
+# only the verifier and its policy.
+extends: mh-b2-hybrid.yaml
+generation: { prompt: answer_v1, context_chunks: 6, max_answer_tokens: 300, max_chunks_per_doc: 2 }
+llm:
+  base_url: http://localhost:11434/v1
+  model: llama3.2
+  use_api_key: false
+  timeout_s: 300
+  max_concurrency: 1
+  max_tokens_param: max_tokens
+  reasoning_effort: null
+  prices:
+    llama3.2: { input_usd_per_mtok: 0, cached_input_usd_per_mtok: 0, cache_write_usd_per_mtok: 0, output_usd_per_mtok: 0 }
+verifier: { type: nli, policy: flag }
