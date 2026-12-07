@@ -237,10 +237,11 @@ class RAGPipeline:
         )
 
     async def aclose(self) -> None:
-        """Close the LLM client's connections, if it holds any."""
-        close = getattr(self.llm, "aclose", None)
-        if close is not None:
-            await close()
+        """Close the connections of the LLM client and the retriever, if they hold any."""
+        for part in (self.llm, self.retriever):
+            close = getattr(part, "aclose", None)
+            if close is not None:
+                await close()
 
     async def answer(
         self,

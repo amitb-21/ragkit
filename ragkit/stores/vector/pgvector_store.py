@@ -3,6 +3,9 @@
 Writes are one transaction until ``save()``: this process sees them at once, others only after the
 commit, and a process that dies leaves the last saved state. There is nothing to recover.
 
+Queries take a connection from a pool, so they run side by side. An unsaved write holds one of those
+connections, and until it is saved this process's queries use that one too, to see its own changes.
+
 Scores are inner products, as in the FAISS store. A search without a filter may use the index's
 HNSW index (approximate); PostgreSQL's planner scans exactly instead when it judges that cheaper (a
 small index, a large ``k``). With a filter the search is exact, because an approximate index filters
@@ -15,13 +18,15 @@ import asyncio
 import hashlib
 import json
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
 from pgvector.psycopg import register_vector
-from psycopg import sql
+from psycopg import Connection, sql
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from ragkit.embed.fingerprint import from_json, to_json
 from ragkit.models import Chunk, EmbedderFingerprint, Filter, ScoredChunk
@@ -74,25 +79,57 @@ def _conditions(flt: Filter | None) -> tuple[list[sql.SQL], list[Any]]:
 
 @register("vector_store", "pgvector")
 class PgVectorStore:
-    def __init__(self, dsn: str, recover: bool = False) -> None:
-        self._db = connect(dsn)
-        migrate(self._db)
-        register_vector(self._db)
+    def __init__(self, dsn: str, recover: bool = False, pool_size: int = 8) -> None:
+        with connect(dsn) as first:  # a clear error for a bad address, then the tables
+            migrate(first)
+        self.pool_size = pool_size
+        self._pool: ConnectionPool[Connection[Any]] = ConnectionPool(
+            dsn,
+            min_size=1,
+            max_size=pool_size,
+            kwargs={"autocommit": True},
+            configure=register_vector,
+            check=ConnectionPool.check_connection,  # replaces connections a restart broke
+            open=True,
+        )
+        self._writer: Connection[Any] | None = None  # holds the unsaved transaction
         self._dirty: set[str] = set()
-        self._lock = threading.RLock()  # one connection: one statement at a time
+        self._lock = threading.RLock()  # the writer connection: one statement at a time
 
     def close(self) -> None:
-        """Close the connection; what was not saved is gone."""
+        """Close the connections; what was not saved is gone."""
         with self._lock:
-            self._db.close()
+            if self._writer is not None:
+                self._writer.rollback()
+                self._release()
+            self._pool.close()
 
-    def _begin(self) -> None:
-        """Open the transaction that ``save()`` commits, if none is open."""
-        if self._db.info.transaction_status.name == "IDLE":
-            self._db.execute("BEGIN")
+    def _release(self) -> None:
+        assert self._writer is not None
+        writer, self._writer = self._writer, None
+        self._dirty.clear()
+        self._pool.putconn(writer)
 
-    def _fingerprint(self, index: str) -> EmbedderFingerprint | None:
-        row = self._db.execute(
+    def _begin(self) -> Connection[Any]:
+        """The connection with the transaction that ``save()`` commits, opening it if needed."""
+        if self._writer is None:
+            writer = self._pool.getconn()
+            writer.execute("BEGIN")
+            self._writer = writer
+        return self._writer
+
+    @contextmanager
+    def _reading(self) -> Iterator[Connection[Any]]:
+        """The writer's connection while there are unsaved changes, else one from the pool."""
+        with self._lock:
+            if self._writer is not None:
+                yield self._writer
+                return
+        with self._pool.connection() as db:
+            yield db
+
+    def _fingerprint(self, db: Connection[Any], index: str) -> EmbedderFingerprint | None:
+        row = db.execute(
             "SELECT fingerprint FROM index_meta WHERE index_name = %s", (index,)
         ).fetchone()
         return from_json(row[0]) if row else None
@@ -104,25 +141,31 @@ class PgVectorStore:
 
     def _save(self) -> None:
         with self._lock:
-            if self._db.info.transaction_status.name == "IDLE":
+            db = self._writer
+            if db is None:
                 return
-            for index in sorted(self._dirty):
-                self._db.execute(
-                    "INSERT INTO generations (index_name, generation) VALUES (%s, 1) "
-                    "ON CONFLICT (index_name) DO UPDATE "
-                    "SET generation = generations.generation + 1",
-                    (index,),
-                )
-                self._ensure_hnsw(index)
-            self._db.execute("COMMIT")
-            self._dirty.clear()
+            try:
+                for index in sorted(self._dirty):
+                    db.execute(
+                        "INSERT INTO generations (index_name, generation) VALUES (%s, 1) "
+                        "ON CONFLICT (index_name) DO UPDATE "
+                        "SET generation = generations.generation + 1",
+                        (index,),
+                    )
+                    self._ensure_hnsw(db, index)
+                db.execute("COMMIT")
+            except BaseException:
+                db.rollback()
+                raise
+            finally:
+                self._release()
 
-    def _ensure_hnsw(self, index: str) -> None:
-        fingerprint = self._fingerprint(index)
+    def _ensure_hnsw(self, db: Connection[Any], index: str) -> None:
+        fingerprint = self._fingerprint(db, index)
         if fingerprint is None or fingerprint.dim > _HNSW_MAX_DIM:
             return
         name = "chunks_hnsw_" + hashlib.sha256(index.encode("utf-8")).hexdigest()[:16]
-        self._db.execute(
+        db.execute(
             sql.SQL(
                 "CREATE INDEX IF NOT EXISTS {} ON chunks USING hnsw "
                 "((embedding::vector({})) vector_ip_ops) WHERE index_name = {}"
@@ -133,8 +176,8 @@ class PgVectorStore:
         return await asyncio.to_thread(self._generation, index)
 
     def _generation(self, index: str) -> int:
-        with self._lock:
-            row = self._db.execute(
+        with self._reading() as db:
+            row = db.execute(
                 "SELECT generation FROM generations WHERE index_name = %s", (index,)
             ).fetchone()
         return int(row[0]) if row else 0
@@ -148,8 +191,8 @@ class PgVectorStore:
         return await asyncio.to_thread(self._list_chunks, index)
 
     def _list_chunks(self, index: str) -> list[Chunk]:
-        with self._lock:
-            rows = self._db.execute(
+        with self._reading() as db:
+            rows = db.execute(
                 f"SELECT {_COLUMNS} FROM chunks WHERE index_name = %s ORDER BY id".encode(),
                 (index,),
             ).fetchall()
@@ -159,8 +202,8 @@ class PgVectorStore:
         await asyncio.to_thread(self._check_embedder, index, embedder)
 
     def _check_embedder(self, index: str, embedder: EmbedderFingerprint) -> None:
-        with self._lock:
-            stored = self._fingerprint(index)
+        with self._reading() as db:
+            stored = self._fingerprint(db, index)
         if stored is not None:
             IndexMetaStore.require_same(index, stored, embedder)
 
@@ -185,8 +228,8 @@ class PgVectorStore:
     ) -> None:
         with self._lock:
             self._check_embedder(index, embedder)
-            self._begin()
-            with self._db.transaction(), self._db.cursor() as cursor:  # a savepoint
+            db = self._begin()
+            with db.transaction(), db.cursor() as cursor:  # a savepoint
                 cursor.execute(
                     "INSERT INTO index_meta (index_name, fingerprint) VALUES (%s, %s) "
                     "ON CONFLICT (index_name) DO NOTHING",
@@ -222,9 +265,9 @@ class PgVectorStore:
 
     def _delete_doc(self, index: str, doc_id: str) -> None:
         with self._lock:
-            self._begin()
-            with self._db.transaction():
-                removed = self._db.execute(
+            db = self._begin()
+            with db.transaction():
+                removed = db.execute(
                     "DELETE FROM chunks WHERE index_name = %s AND doc_id = %s", (index, doc_id)
                 ).rowcount
             if removed:
@@ -238,21 +281,23 @@ class PgVectorStore:
     def _search(
         self, index: str, vector: np.ndarray, k: int, flt: Filter | None
     ) -> list[ScoredChunk]:
-        with self._lock:
-            fingerprint = self._fingerprint(index)
+        with self._reading() as db:
+            fingerprint = self._fingerprint(db, index)
             if fingerprint is None:
                 check_query(vector, len(vector) if np.ndim(vector) == 1 else 0, k)
                 return []
             query = check_query(vector, fingerprint.dim, k)
             where, params = _conditions(flt)
             if not where and k <= _EF_SEARCH[1] and fingerprint.dim <= _HNSW_MAX_DIM:
-                found = self._approximate(index, query, k, fingerprint.dim)
+                found = self._approximate(db, index, query, k, fingerprint.dim)
                 if len(found) == k:
                     return found
                 # fewer: a small index, or rows deleted since the last vacuum hid some
-            return self._exact(index, query, k, where, params)
+            return self._exact(db, index, query, k, where, params)
 
-    def _approximate(self, index: str, query: np.ndarray, k: int, dim: int) -> list[ScoredChunk]:
+    def _approximate(
+        self, db: Connection[Any], index: str, query: np.ndarray, k: int, dim: int
+    ) -> list[ScoredChunk]:
         ef = min(max(_EF_SEARCH[0], 2 * k), _EF_SEARCH[1])
         # the index name and dimension are written into the statement, so that the planner can
         # match the partial index
@@ -260,13 +305,14 @@ class PgVectorStore:
             "SELECT {columns}, -((embedding::vector({dim})) <#> %s) AS score FROM chunks "
             "WHERE index_name = {index} ORDER BY (embedding::vector({dim})) <#> %s LIMIT %s"
         ).format(columns=sql.SQL(_COLUMNS), dim=sql.Literal(dim), index=sql.Literal(index))
-        with self._db.transaction():
-            self._db.execute(sql.SQL("SET LOCAL hnsw.ef_search = {}").format(sql.Literal(ef)))
-            rows = self._db.execute(statement, (query, query, k)).fetchall()
+        with db.transaction():
+            db.execute(sql.SQL("SET LOCAL hnsw.ef_search = {}").format(sql.Literal(ef)))
+            rows = db.execute(statement, (query, query, k)).fetchall()
         return [ScoredChunk(_chunk(row), float(row[8]), "dense") for row in rows]
 
     def _exact(
         self,
+        db: Connection[Any],
         index: str,
         query: np.ndarray,
         k: int,
@@ -278,5 +324,5 @@ class PgVectorStore:
             "SELECT {columns}, -(embedding <#> %s) AS score FROM chunks WHERE {conditions} "
             "ORDER BY score DESC, id LIMIT %s"
         ).format(columns=sql.SQL(_COLUMNS), conditions=conditions)
-        rows = self._db.execute(statement, (query, index, *params, k)).fetchall()
+        rows = db.execute(statement, (query, index, *params, k)).fetchall()
         return [ScoredChunk(_chunk(row), float(row[8]), "dense") for row in rows]

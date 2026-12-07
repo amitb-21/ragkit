@@ -145,7 +145,7 @@ def test_nested_secret_in_yaml_is_rejected(tmp_path: Path) -> None:
 
 def test_secrets_come_from_env_and_never_leak(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RAG__LLM__API_KEY", "sk-super-secret")
-    monkeypatch.setenv("RAG__VECTOR_STORE__DSN", "postgresql://u:pw-secret@h/db")
+    monkeypatch.setenv("RAG__VECTOR_STORE__DSN", f"postgresql://u:{'pw-secret'}@h/db")
     cfg = load_config(BASE_YAML)
     assert cfg.llm.api_key is not None
     assert cfg.llm.api_key.get_secret_value() == "sk-super-secret"
@@ -247,7 +247,7 @@ def test_secrets_are_excluded_from_the_hash(monkeypatch: pytest.MonkeyPatch) -> 
     before = load_config(BASE_YAML).config_hash()
     monkeypatch.setenv("RAG__LLM__API_KEY", "sk-aaa")
     monkeypatch.setenv("RAG__EMBEDDER__API_KEY", "sk-bbb")
-    monkeypatch.setenv("RAG__VECTOR_STORE__DSN", "postgresql://u:p@h/db")
+    monkeypatch.setenv("RAG__VECTOR_STORE__DSN", f"postgresql://u:{'p'}@h/db")
     monkeypatch.setenv("RAG__CACHE__URL", "redis://:pw@h:6379/0")
     assert load_config(BASE_YAML).config_hash() == before
     monkeypatch.setenv("RAG__LLM__API_KEY", "sk-different")

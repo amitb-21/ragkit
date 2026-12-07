@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
+from ragkit.config import AppConfig
 from ragkit.ingest.manifest import PgManifest
-from ragkit.models import Chunk, EmbedderFingerprint, ManifestEntry
+from ragkit.models import Chunk, EmbedderFingerprint, Filter, ManifestEntry
 from ragkit.ports import Manifest, VectorStore
+from ragkit.stores.factory import build_vector_store
 from ragkit.stores.lock import IndexLockedError, pg_writer_lock
 from ragkit.stores.vector.pgvector_store import PgVectorStore
 
@@ -29,8 +34,6 @@ def vectors(n: int, seed: int = 0) -> np.ndarray:
 
 
 def test_opening_a_store_while_an_ingest_is_writing_does_not_wait(pg_dsn: str) -> None:
-    import asyncio
-
     writer = PgVectorStore(pg_dsn)
     asyncio.run(writer.upsert(INDEX, chunks(3), vectors(3), embedder=FP))  # not saved
     PgVectorStore(pg_dsn).close()  # the lock timeout of the test turns a wait into a failure
@@ -126,3 +129,76 @@ def test_tables_of_a_schema_further_down_the_search_path_do_not_count(pg_dsn: st
             assert made is not None and made[0] == 5  # chunks, meta, generations, manifest, record
         finally:
             db.execute(f"DROP SCHEMA {second} CASCADE".encode())
+
+
+# --- the connection pool ---
+
+
+def _hold_every_search(store: PgVectorStore, parties: int) -> set[int]:
+    """Make each exact search wait, holding its connection, until ``parties`` of them are inside
+    the database at once. Returns the server processes (connections) that took part."""
+    pids: set[int] = set()
+    together = threading.Barrier(parties, timeout=5)
+    search = store._exact
+
+    def held(db: Any, *args: Any) -> Any:
+        row = db.execute("SELECT pg_backend_pid()").fetchone()
+        pids.add(row[0])
+        together.wait()  # BrokenBarrierError if the others cannot get a connection
+        return search(db, *args)
+
+    store._exact = held  # type: ignore[method-assign]
+    return pids
+
+
+async def test_concurrent_searches_run_on_separate_connections(pg_dsn: str) -> None:
+    store = PgVectorStore(pg_dsn, pool_size=4)
+    await store.upsert(INDEX, chunks(5), vectors(5), embedder=FP)
+    await store.save()
+    pids = _hold_every_search(store, 4)
+    flt = Filter(any_of={"acl": ["nobody"]})  # a filtered search is the exact one
+    query = vectors(1, seed=3)[0]
+    await asyncio.gather(*(store.search(INDEX, query, 3, flt) for _ in range(4)))
+    assert len(pids) == 4
+    store.close()
+
+
+async def test_a_writer_reads_its_own_unsaved_chunks_while_others_do_not(pg_dsn: str) -> None:
+    writer, reader = PgVectorStore(pg_dsn, pool_size=2), PgVectorStore(pg_dsn, pool_size=2)
+    await writer.upsert(INDEX, chunks(3), vectors(3), embedder=FP)
+    mine = await asyncio.gather(*(writer.list_chunks(INDEX) for _ in range(5)))
+    assert [len(found) for found in mine] == [3] * 5
+    assert await reader.list_chunks(INDEX) == []
+    await writer.save()
+    assert len(await reader.list_chunks(INDEX)) == 3
+    writer.close()
+    reader.close()
+
+
+async def test_closing_without_saving_leaves_nothing_and_no_connections(pg_dsn: str) -> None:
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    dsn = make_conninfo(pg_dsn, application_name="ragkit-close-test")
+    store = PgVectorStore(dsn, pool_size=3)
+    await store.upsert(INDEX, chunks(3), vectors(3), embedder=FP)
+    store.close()
+    store.close()  # harmless
+    with psycopg.connect(pg_dsn) as db:
+        for _ in range(50):  # the server notices a closed connection a moment later
+            row = db.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name = %s",
+                ("ragkit-close-test",),
+            ).fetchone()
+            if row == (0,):
+                break
+            await asyncio.sleep(0.1)
+        assert row == (0,)
+        assert db.execute("SELECT count(*) FROM chunks").fetchone() == (0,)
+
+
+def test_the_pool_size_comes_from_the_configuration(pg_dsn: str) -> None:
+    config = AppConfig(vector_store={"type": "pgvector", "dsn": pg_dsn, "pool_size": 3})
+    store = build_vector_store(config)
+    assert isinstance(store, PgVectorStore) and store.pool_size == 3
+    store.close()

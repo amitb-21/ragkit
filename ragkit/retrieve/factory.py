@@ -63,6 +63,12 @@ class CollectionRetriever:
         index = self._config.index_name(query.collection)
         return await loaded.retriever.retrieve(replace(query, collection=index), k)
 
+    async def aclose(self) -> None:
+        """Close the store's connections (a database store holds a pool of them)."""
+        close = getattr(self._store, "close", None)
+        if close is not None:
+            await asyncio.to_thread(close)
+
     async def warm(self, collection: str) -> None:
         """Load a collection and run its embedder once, so that the first question is not the
         one that pays for starting the model (the run is off the event loop)."""

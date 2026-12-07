@@ -23,3 +23,26 @@ jobs:
       - run: uv run mypy ragkit
       - run: uv run mypy eval
       - run: uv run pytest -q
+
+  integration:
+    runs-on: ubuntu-latest          # service containers run on Linux only
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ragkit
+          POSTGRES_DB: ragkit
+          POSTGRES_HOST_AUTH_METHOD: trust   # no password: lives only as long as this job
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ragkit -d ragkit -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      RAGKIT_TEST_DSN: postgresql://ragkit@127.0.0.1:5433/ragkit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-extras --no-extra cuda
+      - run: uv run pytest -q -m integration

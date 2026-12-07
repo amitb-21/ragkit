@@ -77,7 +77,9 @@ def build_vector_store(
         section.model_fields_set.discard("dsn")
     if section.type == "pgvector" and section.path == VectorStoreConfig().path:
         # base.yaml names the default directory; a database keeps nothing there
-        section = VectorStoreConfig(type=section.type)
+        section = section.model_copy()
+        section.model_fields_set.discard("path")
+        section.model_fields_set.discard("dsn")  # passed above
     store: VectorStore = _create("vector_store", section, **extra)
     return store
 

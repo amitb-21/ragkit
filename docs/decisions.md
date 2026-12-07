@@ -912,7 +912,12 @@ document differ, the implementation plan wins.
 - `RAG__VECTOR_STORE__DSN` is a secret: never dumped, hashed or repeated in errors, and ignored by
   the other store types. `localhost` can take seconds per connection with Docker on Windows (IPv6
   first); use `127.0.0.1`.
-- Migrations in `migrations/` are applied once per schema. They are found relative to the source
-  checkout, so a packaged install or container image has to include them (step with `deploy/`).
-- Not built: a connection pool. Each store holds one connection and runs one statement at a time,
-  which will limit a server under concurrent load.
+- Migrations are applied once per schema and ship inside the package, in
+  `ragkit/stores/migrations/` (the plan names a top-level `migrations/`, which an installed wheel or
+  image would not have). A test builds the wheel and migrates from the installed copy.
+- Queries use a connection pool (`vector_store.pool_size`, default 8). An unsaved write holds one
+  connection, and until the save the writer's own queries use it, so only the writer serialises.
+- No password is written in any file, throwaway ones included: the test database and the CI service
+  use trust authentication on a local port, and a test scans the repository for literal passwords.
+  Commits c1200a3 to bdd3713 still contain the dummy password of the local test database.
+- CI has an `integration` job with a `pgvector/pgvector:pg16` service.

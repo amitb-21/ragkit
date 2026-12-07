@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from importlib import resources
 from typing import Any
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+MIGRATIONS = resources.files("ragkit.stores") / "migrations"  # shipped in the package
 _MIGRATION_LOCK = 0x7261676B  # any constant: processes starting together migrate in turn
 
 
@@ -19,7 +19,7 @@ def connect(dsn: str) -> psycopg.Connection[Any]:
     except psycopg.Error:  # its message quotes the string, password included
         raise ValueError(
             "RAG__VECTOR_STORE__DSN is not a valid PostgreSQL connection string "
-            "(expected postgresql://user:password@host:port/database)"
+            "(expected a postgresql:// address with user, host, port and database)"
         ) from None
     try:
         return psycopg.connect(dsn, autocommit=True, connect_timeout=10)
@@ -42,9 +42,12 @@ def migrate(db: psycopg.Connection[Any]) -> None:
     """Apply the scripts that have not been applied. When there are none, no schema statement is
     run: even ``CREATE INDEX IF NOT EXISTS`` waits for a running ingest to commit, which would
     stall a server that starts during one."""
-    scripts = sorted(MIGRATIONS.glob("*.sql"))
+    scripts = sorted(
+        (entry for entry in MIGRATIONS.iterdir() if entry.name.endswith(".sql")),
+        key=lambda entry: entry.name,
+    )
     if not scripts:
-        raise ValueError(f"no migrations found in {MIGRATIONS.as_posix()}")
+        raise ValueError(f"no migrations found in {MIGRATIONS}")
     if {script.name for script in scripts} <= _applied(db):
         return
     with db.transaction():

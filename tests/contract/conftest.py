@@ -1,7 +1,7 @@
 """PostgreSQL for the integration tests (``pytest -m integration``). Start it with:
 
 docker run -d --name ragkit-test-db -p 127.0.0.1:5433:5432 -e POSTGRES_USER=ragkit \
-  -e POSTGRES_PASSWORD=ragkit -e POSTGRES_DB=ragkit pgvector/pgvector:pg17
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=ragkit pgvector/pgvector:pg16
 
 ``RAGKIT_TEST_DSN`` names another server. Each test gets a schema of its own. The address is
 127.0.0.1 because ``localhost`` first tries IPv6, which takes seconds to fail.
@@ -16,7 +16,8 @@ from typing import Any
 
 import pytest
 
-DEFAULT_DSN = "postgresql://ragkit:ragkit@127.0.0.1:5433/ragkit"
+# no password: a throwaway database that listens on this machine only
+DEFAULT_DSN = "postgresql://ragkit@127.0.0.1:5433/ragkit"
 
 
 @pytest.fixture

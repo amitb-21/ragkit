@@ -188,6 +188,7 @@ class VectorStoreConfig(_Section):
     type: str = "faiss"  # faiss | memory | pgvector
     path: str = "data/indexes"  # where the faiss store keeps its files (git-ignored)
     dsn: SecretStr | None = _secret()
+    pool_size: int = Field(8, ge=1)  # pgvector: the most connections one process opens for queries
 
     @model_validator(mode="after")
     def _memory_keeps_nothing_on_disk(self) -> VectorStoreConfig:

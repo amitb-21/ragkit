@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 server = ["fastapi>=0.115", "uvicorn>=0.30", "sse-starlette>=2.1"]
 faiss = ["faiss-cpu>=1.8"]
-pgvector = ["psycopg[binary]>=3.2", "pgvector>=0.3"]
+pgvector = ["psycopg[binary,pool]>=3.2", "pgvector>=0.3"]
 redis = ["redis>=5.0"]
 cuda = ["torch>=2.4"]  # only changes where torch comes from, see [tool.uv.sources]
 eval = [
