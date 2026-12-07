@@ -22,12 +22,17 @@ from ragkit.generate.llm.factory import build_llm
 from ragkit.generate.llm.openai_compat import OpenAICompatibleClient
 from ragkit.ingest import chunkers as _chunkers  # noqa: F401  (registers the chunkers)
 from ragkit.ingest.loaders import load_path
-from ragkit.ingest.pipeline import IngestPipeline, discover_files, read_documents
+from ragkit.ingest.pipeline import IngestPipeline, discover_files
 from ragkit.models import Answer, Chunk, Completion, Document, Message, Query, ScoredChunk
 from ragkit.pipeline import RAGPipeline
 from ragkit.ports import Chunker, LLMClient, Loader
 from ragkit.retrieve.search import dense_search, rebuild_keyword_index
-from ragkit.stores.factory import build_keyword_index, build_vector_store, ingest_lock
+from ragkit.stores.factory import (
+    build_keyword_index,
+    build_manifest,
+    build_vector_store,
+    ingest_lock,
+)
 
 app = typer.Typer(
     add_completion=False,
@@ -160,7 +165,7 @@ async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
     loaders: list[Loader] = [
         registry.create("loader", {"type": loader.type}) for loader in config.loaders
     ]
-    found = discover_files(paths, loaders)
+    discover_files(paths, loaders)  # a bad path is refused before any model is loaded
     if config.vector_store.type == "memory":
         typer.echo(
             "warning: the memory vector store keeps nothing after this command ends", err=True
@@ -172,16 +177,28 @@ async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
             build_embedder(config, collection),
             build_vector_store(config, recover=True),  # this process is the writer
             build_keyword_index(config),
+            manifest=build_manifest(config),
         )
-        failures: list[tuple[Path, str]] = []
         index = config.index_name(collection)
-        report = await pipeline.ingest(index, read_documents(found.files, failures))
-    for path in found.skipped:
+        done = await pipeline.sync(index, paths, loaders)
+    for path in done.skipped:
         typer.echo(f"skipped (no loader): {path.as_posix()}")
-    for path, reason in failures:
+    for path, reason in done.failures:
         typer.echo(f"failed: {path.as_posix()}: {reason}", err=True)
-    typer.echo(f"ingested {report.documents} documents, {report.chunks} chunks into {index}")
-    return 1 if failures else 0
+    report = done.report
+    for doc_id in report.deleted:
+        typer.echo(f"removed: {doc_id}")
+    if done.untracked:
+        typer.echo(
+            f"note: {done.untracked} documents in {index} are not in the manifest (ingested "
+            "before it existed); they are never removed automatically"
+        )
+    typer.echo(
+        f"ingested {report.documents} documents into {index}: {report.updated} new or changed, "
+        f"{report.unchanged} unchanged, {len(report.deleted)} removed; {report.chunks} chunks "
+        "written"
+    )
+    return 1 if done.failures else 0
 
 
 @app.command()

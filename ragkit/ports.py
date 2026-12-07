@@ -20,6 +20,7 @@ from ragkit.models import (
     EmbedderFingerprint,
     Filter,
     Grades,
+    ManifestEntry,
     Message,
     Query,
     ScoredChunk,
@@ -159,6 +160,14 @@ class Cache(Protocol):
     async def get(self, key: str) -> bytes | None: ...
 
     async def set(self, key: str, value: bytes, ttl_s: int | None = None) -> None: ...
+
+
+class Manifest(Protocol):
+    """What each index holds, from which source (design 7.4), by document ID."""
+
+    async def entries(self, index: str) -> dict[str, ManifestEntry]: ...
+    async def record(self, index: str, entries: Sequence[ManifestEntry]) -> None: ...
+    async def forget(self, index: str, doc_ids: Sequence[str]) -> None: ...
 
 
 class Gradable(Protocol):

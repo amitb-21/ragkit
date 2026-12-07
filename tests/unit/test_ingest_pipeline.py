@@ -66,7 +66,7 @@ async def test_save_is_called_after_each_batch() -> None:
     docs = [plaintext_document(f"d{i}", f"text number {i}") for i in range(5)]
     report = await pipeline.ingest(INDEX, docs)
     assert store.events == ["upsert:d0,d1", "save", "upsert:d2,d3", "save", "upsert:d4", "save"]
-    assert report == IngestReport(documents=5, chunks=5, batches=3)
+    assert report == IngestReport(documents=5, chunks=5, batches=3, updated=5)
 
 
 async def test_the_documents_are_read_lazily_one_batch_at_a_time() -> None:

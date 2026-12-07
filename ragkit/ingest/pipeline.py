@@ -1,40 +1,58 @@
 """Ingestion: files in, chunks in the vector store and the keyword index (design section 7).
 
-Not yet incremental: every document given is chunked and embedded again (the embedding cache makes
-that cheap) and replaces whatever was stored under its ID. The manifest of content hashes and the
-removal of documents that disappeared from the source come in step 5.1.
+With a manifest it is incremental and idempotent (design 7.4): a document whose chunks are unchanged
+is not embedded or written again, and ``sync`` also removes the documents whose files disappeared
+from a folder it was given. For a changed document the manifest entry is dropped first and written
+last, so a crash means the document is done again, never taken for unchanged.
 
 A file's document ID is its path relative to the ingest root: the directory that was named, or the
-folder of a file that was named directly. So the same source gets the same IDs however the path is
-spelled, and the process that ingests should open the vector store as the writer (``recover``).
+folder of a file that was named directly. A file is stored once, however it is named: it keeps the
+ID it has, except that an ID got by naming the file alone gives way to the ID within a folder that
+is ingested later. The process that ingests should open the vector store as the writer
+(``recover``).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import itertools
-from collections.abc import Callable, Iterable, Iterator, Sequence
+import json
+import os
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from ragkit.models import Chunk, Document
-from ragkit.ports import Chunker, Embedder, KeywordIndex, Loader, VectorStore
+from ragkit.models import Chunk, Document, ManifestEntry
+from ragkit.ports import Chunker, Embedder, KeywordIndex, Loader, Manifest, VectorStore
 
 DEFAULT_BATCH_SIZE = 64  # documents
 
 
 @dataclass
 class IngestReport:
-    documents: int = 0
-    chunks: int = 0
+    documents: int = 0  # seen
+    chunks: int = 0  # written
     batches: int = 0
+    updated: int = 0  # new or changed, so written
+    unchanged: int = 0
+    deleted: list[str] = field(default_factory=list)  # document IDs removed by ``sync``
+
+
+class Origin(NamedTuple):
+    """Where a document came from, as the manifest records it."""
+
+    source: str  # the file, as an absolute path
+    file_id: str  # the ID of the file (its documents' IDs start with it)
+    named: bool  # the ID comes from naming the file, not a folder that holds it
 
 
 class SourceFile(NamedTuple):
     path: Path  # where to read it
     loader: Loader
     doc_id: str  # relative to the ingest root, with forward slashes
+    named: bool = False  # given by itself rather than found in a directory
 
 
 @dataclass
@@ -92,7 +110,7 @@ def discover_files(paths: Sequence[Path], loaders: Sequence[Loader]) -> Discover
                     "contains both instead"
                 )
             by_id[doc_id] = path
-            found.files.append(SourceFile(path, loader, doc_id))
+            found.files.append(SourceFile(path, loader, doc_id, named))
     return found
 
 
@@ -121,6 +139,64 @@ def read_documents(
         yield from (_with_id(document, file) for document in documents)
 
 
+@dataclass
+class SyncResult:
+    report: IngestReport
+    skipped: list[Path]  # no loader for them
+    failures: list[tuple[Path, str]]  # could not be loaded; their old version is kept
+    untracked: int  # documents in the index the manifest does not know: never removed
+
+
+def _source(path: Path) -> str:
+    return path.resolve().as_posix()
+
+
+def _same(source: str) -> str:
+    return os.path.normcase(source)  # Windows paths differ in case only
+
+
+def _fingerprint(chunks: Sequence[Chunk]) -> str:
+    """Everything stored for a document: its text, metadata and how it was cut."""
+    data = [
+        [c.chunk_id, c.text, c.embed_text, c.start, c.end, list(c.heading_path), dict(c.metadata)]
+        for c in chunks
+    ]
+    encoded = json.dumps(data, sort_keys=True, default=str, ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("ascii")).hexdigest()
+
+
+def _assign_ids(
+    files: Sequence[SourceFile], entries: Mapping[str, ManifestEntry]
+) -> list[tuple[SourceFile, Origin]]:
+    """The ID of every file, given what the manifest already holds. Raises before anything is
+    written if two different files would share one."""
+    known = {_same(e.source): e for e in entries.values() if e.source}
+    assigned: list[tuple[SourceFile, Origin]] = []
+    for file in files:
+        source = _source(file.path)
+        entry = known.get(_same(source))
+        if entry is not None and not (entry.named and not file.named):
+            file_id, named = entry.file_id, entry.named
+        else:
+            file_id, named = file.doc_id, file.named
+        assigned.append((file._replace(doc_id=file_id), Origin(source, file_id, named)))
+    now = {_same(origin.source) for _, origin in assigned}
+    taken = {
+        e.file_id: e.source
+        for e in entries.values()
+        if e.source and _same(e.source) not in now and Path(e.source).is_file()
+    }
+    for _, origin in assigned:
+        if origin.file_id in taken:
+            raise ValueError(
+                f"two files would get the same document ID {origin.file_id!r}: "
+                f"{taken[origin.file_id]} and {origin.source}; ingest the folder that contains "
+                "both, or use another collection"
+            )
+        taken[origin.file_id] = origin.source
+    return assigned
+
+
 class IngestPipeline:
     def __init__(
         self,
@@ -130,6 +206,7 @@ class IngestPipeline:
         keyword: KeywordIndex | None = None,
         *,
         batch_size: int = DEFAULT_BATCH_SIZE,
+        manifest: Manifest | None = None,
     ) -> None:
         if batch_size <= 0:
             raise ValueError(f"batch_size must be positive, got {batch_size}")
@@ -138,6 +215,7 @@ class IngestPipeline:
         self._store = store
         self._keyword = keyword
         self._batch_size = batch_size
+        self._manifest = manifest
 
     async def ingest(
         self,
@@ -145,37 +223,126 @@ class IngestPipeline:
         docs: Iterable[Document],
         *,
         progress: Callable[[IngestReport], None] | None = None,
+        origins: Mapping[str, Origin] | None = None,
     ) -> IngestReport:
         """Add or replace ``docs`` in ``index``, saving the vector store after each batch (after
-        which ``progress`` is told the totals so far)."""
+        which ``progress`` is told the totals so far). With a manifest, documents that have not
+        changed are left alone; ``origins`` (by document ID, filled by the time a document is
+        read) says which file each came from."""
         # First of all: with another embedder, deleting old chunks would only lose them.
         await self._store.check_embedder(index, self._embedder.fingerprint)
         report = IngestReport()
+        stored = {} if self._manifest is None else await self._stored(index)
         for batch in itertools.batched(docs, self._batch_size):
-            report.chunks += await self._ingest_batch(index, batch)
+            await self._ingest_batch(index, batch, stored, origins or {}, report)
             report.documents += len(batch)
             report.batches += 1
             if progress is not None:
                 progress(report)
         return report
 
-    async def _ingest_batch(self, index: str, batch: Sequence[Document]) -> int:
-        """Store and save one batch; returns the number of chunks."""
-        seen: set[str] = set()
+    async def sync(
+        self, index: str, paths: Sequence[Path], loaders: Sequence[Loader]
+    ) -> SyncResult:
+        """Bring ``index`` up to date with the files and folders ``paths``: ingest what is new or
+        changed, and remove what came from a file that is gone from one of the folders."""
+        if self._manifest is None:
+            raise ValueError("syncing needs a manifest")
+        found = discover_files(paths, loaders)
+        await self._store.check_embedder(index, self._embedder.fingerprint)
+        assigned = _assign_ids(found.files, await self._manifest.entries(index))
+        failures: list[tuple[Path, str]] = []
+        origins: dict[str, Origin] = {}
+        loaded: set[str] = set()  # files read successfully
+
+        def documents() -> Iterator[Document]:
+            for file, origin in assigned:
+                before = len(failures)
+                for document in read_documents([file], failures):
+                    origins[document.doc_id] = origin
+                    yield document
+                if len(failures) == before:
+                    loaded.add(_same(origin.source))
+
+        report = await self.ingest(index, documents(), origins=origins)
+        folders = [path.resolve() for path in paths if path.is_dir()]
+
+        def gone(entry: ManifestEntry) -> bool:
+            if _same(entry.source) in loaded:
+                return True  # its file no longer yields this ID
+            source = Path(entry.source)
+            return not source.is_file() and any(source.is_relative_to(f) for f in folders)
+
+        entries = await self._manifest.entries(index)
+        stale = sorted(
+            doc_id
+            for doc_id, entry in entries.items()
+            if doc_id not in origins and entry.source and gone(entry)
+        )
+        if stale:
+            await self._delete(index, stale)
+            await self._store.save()
+            await self._manifest.forget(index, stale)
+            report.deleted = stale
+        untracked = set(await self._stored(index)) - set(await self._manifest.entries(index))
+        return SyncResult(report, found.skipped, failures, len(untracked))
+
+    async def _stored(self, index: str) -> dict[str, set[str]]:
+        """The chunk IDs the store holds, by document."""
+        stored: dict[str, set[str]] = {}
+        for chunk in await self._store.list_chunks(index):
+            stored.setdefault(chunk.doc_id, set()).add(chunk.chunk_id)
+        return stored
+
+    async def _delete(self, index: str, doc_ids: Sequence[str]) -> None:
+        for doc_id in doc_ids:
+            await self._store.delete_doc(index, doc_id)
+            if self._keyword is not None:
+                await self._keyword.delete_doc(index, doc_id)
+
+    async def _ingest_batch(
+        self,
+        index: str,
+        batch: Sequence[Document],
+        stored: Mapping[str, set[str]],
+        origins: Mapping[str, Origin],
+        report: IngestReport,
+    ) -> None:
+        """Store and save the documents of one batch that need it."""
+        split: dict[str, list[Chunk]] = {}
         for doc in batch:
-            if doc.doc_id in seen:
+            if doc.doc_id in split:
                 raise ValueError(f"document {doc.doc_id!r} appears twice in one batch")
-            seen.add(doc.doc_id)
-        chunks: list[Chunk] = [chunk for doc in batch for chunk in self._chunker.split(doc)]
+            split[doc.doc_id] = list(self._chunker.split(doc))
+        known = {} if self._manifest is None else await self._manifest.entries(index)
+        entries: dict[str, ManifestEntry] = {}
+        changed: list[str] = []
+        for doc_id, chunks in split.items():
+            if self._manifest is None:
+                changed.append(doc_id)
+                continue
+            origin = origins.get(doc_id, Origin("", doc_id, False))
+            entry = ManifestEntry(
+                doc_id, origin.source, origin.file_id, _fingerprint(chunks), origin.named
+            )
+            entries[doc_id] = entry
+            before = known.get(doc_id)
+            same = before is not None and before.fingerprint == entry.fingerprint
+            if not same or stored.get(doc_id, set()) != {c.chunk_id for c in chunks}:
+                changed.append(doc_id)
+        written = [chunk for doc_id in changed for chunk in split[doc_id]]
         # Everything that can fail on the content happens before anything is deleted.
-        vectors = await self._embedder.embed_documents([c.embed_text for c in chunks])
-        for doc in batch:
-            await self._store.delete_doc(index, doc.doc_id)
+        vectors = await self._embedder.embed_documents([c.embed_text for c in written])
+        if self._manifest is not None:
+            await self._manifest.forget(index, changed)
+        await self._delete(index, changed)
+        if written:
+            await self._store.upsert(index, written, vectors, embedder=self._embedder.fingerprint)
             if self._keyword is not None:
-                await self._keyword.delete_doc(index, doc.doc_id)
-        if chunks:
-            await self._store.upsert(index, chunks, vectors, embedder=self._embedder.fingerprint)
-            if self._keyword is not None:
-                await self._keyword.upsert(index, chunks)
+                await self._keyword.upsert(index, written)
         await self._store.save()
-        return len(chunks)
+        if self._manifest is not None:
+            await self._manifest.record(index, list(entries.values()))
+        report.chunks += len(written)
+        report.updated += len(changed)
+        report.unchanged += len(split) - len(changed)

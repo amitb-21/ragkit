@@ -172,3 +172,14 @@ class Grades:
     sentences: Sequence[tuple[str, tuple[int, ...], bool]] = ()
     usage: Mapping[str, float] = field(default_factory=dict)
     rule_graded: bool = False  # an abstention: scored without asking the model
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    """One document of an index, as the manifest knows it."""
+
+    doc_id: str
+    source: str  # the file it came from, as an absolute path; "" if not from a file
+    file_id: str  # the ID of that file
+    fingerprint: str  # of its stored chunks
+    named: bool = False  # the ID comes from naming the file, not a folder that holds it

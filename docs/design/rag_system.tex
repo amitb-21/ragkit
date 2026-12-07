@@ -1936,6 +1936,11 @@ the LLM checker is the candidate, to be measured with a stronger model at the en
 milestone. Faithfulness measured by the same checker that enforces it rises by construction, so
 the judge validated in Section~\ref{sec:eval} measures it independently.
 
+\textbf{Milestone result (gpt-6-luna, 50 questions).} With the LLM verifier, answered questions
+fell from 31 to 22, the gold answer was present in 50\% of answers instead of 66\%, and judged
+correctness fell from 62\% to 48\%: it turned 8 answers into ``not found'', 6 of them correct. The
+verifier stays off by default; a better verifier is an improvement-cycle candidate.
+
 \subsection{Caching}
 
 \begin{center}
@@ -2009,6 +2014,16 @@ Prompt injection & Adversarial documents planted in a benchmark corpus \\
 \bottomrule
 \end{tabularx}
 \end{center}
+
+\textbf{Judge agreement, measured.} Against 50 human-labelled MultiHop-RAG dev answers, the
+gpt-6-luna judge reached Cohen's $\kappa = 0.60$ (95\% CI 0.36--0.81; 80\% raw agreement) on
+correctness and $\kappa = 0.55$ (0.28--0.78; 78\%) on support: moderate. It is lenient on
+partly right answers (8 of 9 disagreements were human 1, judge 2), so its share of correct
+answers runs about 15 points high. Judged scores are therefore used to compare configurations
+(paired differences), never as absolute accuracy, and are reported beside the benchmark's own
+string-match score. A stricter partial-credit rule needs fresh labels to test, because tuning
+on the same 50 would flatter it. The judge is the same model as the generator, which is a
+known source of leniency.
 
 \subsection{Metrics}
 

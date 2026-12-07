@@ -878,3 +878,21 @@ document differ, the implementation plan wins.
   and compare configurations by paired differences, not by the absolute `judge_correct`.
 - Not done: a stricter rubric for partial answers (`judge_correctness_v2`). Tuning it on the same 50
   labels would overstate its agreement; it needs fresh labels, or a clear note that it was tuned.
+
+### D97. Step 5.1: incremental ingestion with a manifest
+
+- A manifest (SQLite beside the FAISS files; in memory for the memory store) records per document
+  its source file and a fingerprint of its **stored chunks** (text, metadata, spans, headings). The
+  design compared the document's content hash; that would miss a changed chunker, parser or front
+  matter field. Chunking again is cheap, embedding is what is skipped.
+- Unchanged also requires the store to hold exactly those chunks, so a lost index is rebuilt. For a
+  changed document the entry is dropped before the store is touched and written after the save.
+- A deleted document is one whose file is gone from a folder named in this run. Syncing one folder
+  never removes another's documents. A file that fails to load keeps its old version.
+- One copy per file (the issue noted in D81): a file keeps its ID, except that an ID got by naming
+  the file alone is replaced by its ID within a folder ingested later.
+- Behaviour change: two different files may no longer take the same ID across runs (before, the
+  second silently replaced the first). It is an error naming both, raised before anything is written.
+- Limits: if the named folder itself is deleted, the command reports "path not found" and its
+  documents stay. Documents ingested before the manifest are counted in a note and never removed.
+- `IngestPipeline` without a manifest behaves as before (the benchmark runner).

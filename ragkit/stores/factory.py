@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager, nullcontext
+from pathlib import Path
 from typing import Any
 
 from ragkit import registry
 from ragkit.config import AppConfig
-from ragkit.ports import KeywordIndex, VectorStore
+from ragkit.ingest.manifest import MemoryManifest, SqliteManifest
+from ragkit.ports import KeywordIndex, Manifest, VectorStore
 from ragkit.stores.index_meta import IndexMetaStore
 from ragkit.stores.keyword import bm25 as _bm25  # noqa: F401  (registers "bm25")
 from ragkit.stores.lock import writer_lock
@@ -62,6 +64,13 @@ def build_vector_store(
         extra["meta"] = meta
     store: VectorStore = _create("vector_store", section, **extra)
     return store
+
+
+def build_manifest(config: AppConfig) -> Manifest:
+    """The manifest beside the configured vector store."""
+    if config.vector_store.type == "memory":
+        return MemoryManifest()
+    return SqliteManifest(Path(config.vector_store.path) / "manifest.sqlite")
 
 
 def ingest_lock(config: AppConfig) -> AbstractContextManager[None]:
