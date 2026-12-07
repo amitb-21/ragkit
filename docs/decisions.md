@@ -868,3 +868,13 @@ document differ, the implementation plan wins.
 - A judge without a key of its own uses the answer model's key only on the same server.
 - `Judge.grade` takes anything with a question, a reference answer and `answerable`, so that
   `ragkit/` does not import `eval/`.
+
+### D96. End of week 4: the verifier stays off; the judge is usable with a known leniency
+
+- `verifier.type` stays `none`: on gpt-6-luna the check loses 14 to 16 points of correct answers
+  (both intervals exclude zero) by turning mostly correct answers into not found. Its gain in judged
+  faithfulness is small and not paired.
+- The judge's kappa is 0.60 (correctness) and 0.55 (faithfulness). Report judged metrics with these,
+  and compare configurations by paired differences, not by the absolute `judge_correct`.
+- Not done: a stricter rubric for partial answers (`judge_correctness_v2`). Tuning it on the same 50
+  labels would overstate its agreement; it needs fresh labels, or a clear note that it was tuned.

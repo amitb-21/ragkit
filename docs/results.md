@@ -470,10 +470,9 @@ says nothing about whether the checker is right.
 - A paid measurement is configured (`mh-verify-openai.yaml`, gpt-6-luna, 50 questions, estimated at
   most $0.05) and has not been run.
 
-## Step 4.4: LLM judge (local checks only, cost $0). Kappa: waiting for the human labels
+## Step 4.4: LLM judge, local checks (cost $0)
 
-**No judged number below is validated.** The agreement between the judge and a person has not been
-measured yet.
+The local judge (llama3.2) is not validated; the kappa of the paid judge is in the next section.
 
 - Labelling form: 50 MultiHop-RAG dev answers in `data/labels/multihop-dev-v1.md` (not committed: it
   holds dataset text). 25 full-sentence llama3.2 answers (46 sentences) and 25 gpt-6-luna answers of
@@ -485,7 +484,7 @@ measured yet.
 - `eval judge-agreement` was run once on random made-up labels, outside the repository, to check the
   command end to end (kappa about 0, as random labels should give). Not recorded.
 
-### Milestone paid run (proposed, not run): gpt-6-luna as generator, verifier and judge
+### Milestone paid run (estimate made before it was approved): gpt-6-luna as generator, verifier and judge
 
 | Part | Estimated, at most |
 |---|---|
@@ -494,3 +493,34 @@ measured yet.
 | Judge over both runs | $0.020 |
 | Judge over the 50 labelled answers (the kappa) | $0.012 |
 | Total | about $0.11 |
+
+## End of week 4: gpt-6-luna as generator, verifier and judge (MultiHop-RAG dev, cost $0.036)
+
+### Judge against the human labels (50 answers, one labeller; 4 abstentions scored by rule)
+
+| Score | n | Agreement | Cohen's kappa (95% CI) |
+|---|---|---|---|
+| Correctness (0/1/2) | 46 answers | 0.804 | 0.597 (0.360 to 0.813) |
+| Faithfulness (supported or not) | 46 sentences | 0.783 | 0.552 (0.284 to 0.775) |
+
+- Agreement is moderate, with wide intervals.
+- **The correctness judge is lenient on partial answers.** It never gave a 1 where the person did:
+  8 of the 9 disagreements are person 1, judge 2 (7 of them on the long llama3.2 answers). It called
+  35 of the 46 correct, the person 28, so `judge_correct` overstates by about 15 points on this mix.
+- Faithfulness errors go both ways equally (5 and 5): no visible bias in the average.
+- One label was corrected by the labeller before any judge output existed (L42, 2 to 0).
+
+### The verifier (llm-judge, flag) on 50 questions, `answer_v1`, cap 2
+
+| | No verifier | Verifier | Paired difference (95% CI) |
+|---|---|---|---|
+| Answered | 31 | 22 | |
+| Gold answer present (`strict_accuracy`, no judge) | 0.66 | 0.50 | -0.16 (-0.28 to -0.06) |
+| Judged correct (`judge_correct`) | 0.62 | 0.48 | -0.14 (-0.26 to -0.04) |
+| Judged faithfulness of what was answered | 0.78 (n=31) | 0.86 (n=22) | not paired |
+
+- The verifier turned 8 answers into not found; the judge calls 6 of those 8 correct.
+- The verifier's own faithfulness (0.544 before, 0.742 after) is much stricter than the judge's.
+- The benchmark's official `accuracy` (0.20 to 0.22) wants a bare answer and does not apply to full
+  sentences.
+- Judge and generator are the same model.

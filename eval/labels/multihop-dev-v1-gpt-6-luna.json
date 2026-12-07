@@ -1,0 +1,751 @@
+{
+ "judge_model": "gpt-6-luna",
+ "prompts": [
+  "judge_correctness_v1",
+  "judge_faithfulness_v1"
+ ],
+ "items": [
+  {
+   "key": "L01",
+   "question_id": "multihop-1716",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Twitch [1][2].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L02",
+   "question_id": "multihop-2532",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "not_found",
+   "answer": "Not found in the documents.",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L03",
+   "question_id": "multihop-0824",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Google [1][2]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L04",
+   "question_id": "multihop-0899",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The TalkSport article does not suggest that Manchester United's defensive performance in the Champions League group stages is better than in previous years. In fact, it states that \"their defensive woes have been their downfall\" and that Rio Ferdinand cites a lack of balance as the reason for their poor performance [6]. \n\nThe Guardian article implies that Manchester United's overall performance under pressure in the Champions League, especially in Istanbul, has been consistently poor. It mentions that the atmosphere in Turkey was \"ferocious and vociferous\" and that the team \"froze, unable to deal with the ferocious and vociferous atmosphere\" [4]. Additionally, it states that the team's defensive record has collapsed as the season goes on, and that they set a record for most goals against in a Champions League group stage by an English club [2].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true,
+    false,
+    true,
+    true,
+    false
+   ],
+   "judge_correctness": 1,
+   "judge_sentences": [
+    true,
+    false,
+    true,
+    true,
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L05",
+   "question_id": "multihop-2176",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][3]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L06",
+   "question_id": "multihop-0495",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "They indicate that sportsbooks adjust odds and lines in response to new information, including injuries and roster changes, and to data gathered as NBA rookies perform. [1][2][5]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L07",
+   "question_id": "multihop-1335",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "not_found",
+   "answer": "Not found in the documents.",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L08",
+   "question_id": "multihop-0920",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Sam Bankman-Fried (SBF) is the individual implicated in the FTX collapse, accused of directing a $14 billion misuse of customer funds for debt repayment, utilizing a colleague as a facade for unauthorized access to these funds, and facing allegations of intentional fraud for personal gain [1][2][3][4][5].",
+   "label_correctness": 2,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L09",
+   "question_id": "multihop-0231",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Sam Bankman-Fried, the former CEO and co-founder of collapsed crypto exchange FTX, is the individual facing a criminal trial on fraud and conspiracy charges [1][2][3].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L10",
+   "question_id": "multihop-0708",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "[1] (ChatGPT: Everything you need to know about the AI-powered chatbot (TechCrunch, 2023-09-28)) OpenAI is the organization known as the generative AI poster child for creating ChatGPT.",
+   "label_correctness": 1,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L11",
+   "question_id": "multihop-0087",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Yes, the Sporting News article credits Will Lutz with making a successful field goal, while The New York Times article discusses Connor Bedard's efforts to understand goalies, indicating a focus on different aspects of performance in football and hockey respectively [1][2].",
+   "label_correctness": 2,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L12",
+   "question_id": "multihop-0329",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The All Blacks. [1][2][6]",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L13",
+   "question_id": "multihop-0731",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][2]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L14",
+   "question_id": "multihop-1108",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "[1] (SBF’s trial starts soon, but how did he — and FTX — get here? (TechCrunch, 2023-10-01)) Sam Bankman-Fried, the founder of failed cryptocurrency exchange FTX, is the individual who used another person as a front for illicit access to funds, has entered a not-guilty plea to multiple charges of fraud and conspiracy, and was made aware of a significant financial discrepancy after judicial intervention.",
+   "label_correctness": 2,
+   "label_sentences": [
+    false,
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L15",
+   "question_id": "multihop-1223",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Sam Bankman-Fried, the founder of failed cryptocurrency exchange FTX [1][2][4].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L16",
+   "question_id": "multihop-2031",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Yes, the 'Business Line' article suggests that 'Portfolio Management Services (PMS) and mutual funds' lack expert guidance for wealth creation, as it states that \"mutual funds cater to retail investors, their guidelines are relatively stringent, and compliance is rigorous\" [4]. \n\nThe 'Music Business Worldwide' article raises concerns about the valuation process of 'Hipgnosis Songs Fund' involving a second expert opinion, as it states that the company's board is concerned over Citrin Cooperman's latest valuation of the company and that Hipgnosis Song Management has fulfilled its duties to [HSF] with respect to both the independent valuation and preparation of the interim results in a timely and efficient manner, but the board has concerns as to the valuation of the Company's assets in its interim results [2].",
+   "label_correctness": 0,
+   "label_sentences": [
+    false,
+    true
+   ],
+   "judge_correctness": 0,
+   "judge_sentences": [
+    false,
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L17",
+   "question_id": "multihop-0756",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][3]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L18",
+   "question_id": "multihop-0442",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The 'Fortune' article suggests that Sam Altman's prominence in the AI field is due to the impact of ChatGPT, as it states that Altman has \"become Silicon Valley's sought-after voice on the promise and potential dangers of artificial intelligence\" [6]. \n\nIn contrast, the 'TechCrunch' article implies a discrepancy in Altman's communication with the board, stating that the board \"no longer has confidence in [Altman's] ability to continue leading OpenAI\" due to his \"not consistently candid in his communications\" with other board members [2]. However, the 'TechCrunch' article does not attribute Altman's prominence in the AI field to ChatGPT.",
+   "label_correctness": 2,
+   "label_sentences": [
+    false,
+    true,
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false,
+    true,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L19",
+   "question_id": "multihop-1766",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "No [2][3]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L20",
+   "question_id": "multihop-0919",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "[1] The 'Fortune' article does not mention the release timing of \"Stop Making Sense,\" but it does mention that the film was released for a decades-later encore. The 'Polygon' article, however, discusses a recent release of BTS's \"Yet to Come\" concert film, indicating a difference in the timing of the releases.",
+   "label_correctness": 1,
+   "label_sentences": [
+    false,
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L21",
+   "question_id": "multihop-1973",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Yes, according to [1], the bonus bet amount being offered to new customers if their first bet loses is up to $1,000.",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L22",
+   "question_id": "multihop-2271",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "No[1][2]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L23",
+   "question_id": "multihop-2286",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "They are aligned: GPT-4 with vision was announced to become available alongside the upcoming GPT-4 Turbo API launch. [1]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L24",
+   "question_id": "multihop-1896",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "[1] According to the TechCrunch article, Sam Altman's departure from OpenAI follows a \"deliberative review process by the board\" that concluded he \"wasn't consistently candid in his communications\" with other board members, hindering their ability to exercise their responsibilities [2]. In contrast, the Fortune article portrays Altman as a proud techno-optimist who often speaks fondly of the possibilities of AGI, and suggests that his zeal for AGI may have led to a rift with the board [3].",
+   "label_correctness": 1,
+   "label_sentences": [
+    false,
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L25",
+   "question_id": "multihop-2339",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][2][3][4]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L26",
+   "question_id": "multihop-0669",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Google [1][2][3].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L27",
+   "question_id": "multihop-0628",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][2]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L28",
+   "question_id": "multihop-0337",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "V [1][2]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L29",
+   "question_id": "multihop-1652",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Google [1][3][5]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L30",
+   "question_id": "multihop-0126",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Taylor Swift [1][3]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L31",
+   "question_id": "multihop-0847",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The individual being covered by the sources is Sam Bankman-Fried, the former CEO of crypto exchange FTX. [1][2][5]",
+   "label_correctness": 2,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L32",
+   "question_id": "multihop-0261",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The article from 'The Independent - Life and Style' claims that Taylor Swift is not secretive about her relationship with Travis Kelce, stating that she is \"not trying to hide her relationship from the public eye\" [2]. In contrast, the 'CBSSports.com' article discusses her rumored romance but focuses on her attendance and performance at a specific venue, such as Arrowhead Stadium, without delving into the specifics of her relationship with Kelce [5].",
+   "label_correctness": 1,
+   "label_sentences": [
+    false,
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L33",
+   "question_id": "multihop-1294",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The stance of bipartisan groups of lawmakers regarding giving greater power to Rep. Patrick McHenry is inconsistent between the two articles. According to the article on 2023-10-18, bipartisan groups of lawmakers were floating ways to operate the House by giving greater power to McHenry or another temporary speaker [2]. \n\nHowever, in the article on 2023-10-20, it is stated that Republicans are loath to partner with the Democrats in a bipartisan way on the arrangement, and it's highly unlikely Republicans could agree to give McHenry more powers on their own, since their hard-liners don't like it [5].",
+   "label_correctness": 0,
+   "label_sentences": [
+    false,
+    false,
+    true,
+    false
+   ],
+   "judge_correctness": 0,
+   "judge_sentences": [
+    false,
+    true,
+    true,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L34",
+   "question_id": "multihop-1594",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Google [1][2]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L35",
+   "question_id": "multihop-2213",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "No [1][2][4]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L36",
+   "question_id": "multihop-0432",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "[1]",
+   "label_correctness": 0,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 0,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L37",
+   "question_id": "multihop-0723",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Yes, according to the reports from The Age, the Sydney Swans' ranking in the AFLW standings changed between the two dates [1][5].",
+   "label_correctness": 2,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L38",
+   "question_id": "multihop-2511",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The articles from Sporting News discussing NBA Rookie of the Year odds, NFL Monday Night Football bonuses, and FanDuel 'Prop Stars' picks suggest that bettors have specific conditions or opportunities to consider when placing bets. \n\nFor example, in the article about NBA Rookie of the Year odds, it is mentioned that bettors have an opportunity to find better value when placing bets early in the season, as the lines are fresh and haven't been adjusted [6]. However, it is also noted that there is a higher risk of a player's performance, health, and team dynamic changing throughout the season [6].\n\nIn the article about NFL Monday Night Football bonuses, it is mentioned that longshots can be easy to overlook since each has a favorite(s) [6]. However, it is also noted that there is always a reason why a player or several players have relatively short odds, and that there is just as good a reason why longshots have odds as long as they do [6].\n\nIn the article about FanDuel 'Prop Stars' picks, it is not explicitly stated that bettors have specific conditions or opportunities to consider when placing bets. However, the article does mention that bettors should keep their bets small, or use a bonus bet (if they have one available), on longshots [6].\n\nOverall, the articles suggest that bettors should be aware of the potential risks and rewards of placing bets, and that they should consider factors such as the timing of their bets and the potential",
+   "label_correctness": 1,
+   "label_sentences": [
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L39",
+   "question_id": "multihop-2051",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The 'Sport Grill' article attributed the winning penalty to Tessa Wullaert [4], while 'The Guardian' article credited Harry Kane with scoring his eighth league goal from a penalty [2].",
+   "label_correctness": 1,
+   "label_sentences": [
+    false
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    false
+   ],
+   "error": null
+  },
+  {
+   "key": "L40",
+   "question_id": "multihop-1435",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][3][4]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L41",
+   "question_id": "multihop-0241",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][4]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L42",
+   "question_id": "multihop-1733",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "They present differing views: TechCrunch says security spending is returning, while Seeking Alpha notes economic pressures and uncertainty around cybersecurity spending. [1][2][4]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L43",
+   "question_id": "multihop-1130",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Yes, the Polygon article claims that 'Monster Hunter Now' is hosting its first themed event for Halloween [1], while the Engadget article suggests that ChatGPT is celebrating its first anniversary since release [3].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L44",
+   "question_id": "multihop-1134",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "The TechCrunch article discussing microblogging and public discourse platforms lists a broader range of platforms, including startups and new applications from larger tech companies, such as Mastodon, Bluesky, Spill, Spoutible, Hive, and Instagram Threads [1].",
+   "label_correctness": 1,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  },
+  {
+   "key": "L45",
+   "question_id": "multihop-0794",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "not_found",
+   "answer": "Not found in the documents.",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L46",
+   "question_id": "multihop-0906",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "not_found",
+   "answer": "Not found in the documents.",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L47",
+   "question_id": "multihop-1200",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][2]",
+   "label_correctness": 0,
+   "label_sentences": [],
+   "judge_correctness": 0,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L48",
+   "question_id": "multihop-1699",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Google NOT_FOUND",
+   "label_correctness": 1,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L49",
+   "question_id": "multihop-1741",
+   "run_id": "20261206T162420179822-multihop-rag-mh-b2-cap2-dev",
+   "status": "answered",
+   "answer": "Yes [1][6]",
+   "label_correctness": 2,
+   "label_sentences": [],
+   "judge_correctness": 2,
+   "judge_sentences": [],
+   "error": null
+  },
+  {
+   "key": "L50",
+   "question_id": "multihop-0107",
+   "run_id": "20261207T122729396210-multihop-rag-mh-verify-none-limit50-dev",
+   "status": "answered",
+   "answer": "Google [1][2][3][4][5].",
+   "label_correctness": 2,
+   "label_sentences": [
+    true
+   ],
+   "judge_correctness": 2,
+   "judge_sentences": [
+    true
+   ],
+   "error": null
+  }
+ ]
+}
