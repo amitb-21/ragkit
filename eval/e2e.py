@@ -393,7 +393,7 @@ def _retrieved(chunks: Sequence[ScoredChunk]) -> list[dict[str, Any]]:
     ]
 
 
-def _summaries(lines: Sequence[dict[str, Any]]) -> dict[str, MetricSummary]:
+def summarize_metrics(lines: Sequence[dict[str, Any]]) -> dict[str, MetricSummary]:
     """Each metric over the questions that have it, overall and for each tag of the questions
     (a question type, a domain, first or later turn)."""
     scored = [line for line in lines if line["metrics"]]
@@ -530,7 +530,7 @@ async def run_end_to_end(
             "index_version": config.index_version,
             "model_ids": setup.models,
             "n_questions": len(lines),
-            "metrics": _summaries(answered),
+            "metrics": summarize_metrics(answered),
             "input_tokens": sum(line["input_tokens"] for line in lines),
             "output_tokens": sum(line["output_tokens"] for line in lines),
             "cost_usd": sum(line["cost_usd"] or 0.0 for line in lines),

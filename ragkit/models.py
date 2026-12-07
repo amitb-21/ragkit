@@ -160,3 +160,15 @@ class Condensed:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None
+
+
+@dataclass(frozen=True)
+class Grades:
+    """A judge's grades of one answer (design 13.3)."""
+
+    correctness: int  # 0 wrong, 1 partly, 2 correct
+    reason: str = ""
+    # (sentence, cited numbers, supported), when the answer came with its sources
+    sentences: Sequence[tuple[str, tuple[int, ...], bool]] = ()
+    usage: Mapping[str, float] = field(default_factory=dict)
+    rule_graded: bool = False  # an abstention: scored without asking the model

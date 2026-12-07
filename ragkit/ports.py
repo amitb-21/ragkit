@@ -12,12 +12,14 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 
 from ragkit.models import (
+    Answer,
     Chunk,
     Completion,
     Condensed,
     Document,
     EmbedderFingerprint,
     Filter,
+    Grades,
     Message,
     Query,
     ScoredChunk,
@@ -159,7 +161,19 @@ class Cache(Protocol):
     async def set(self, key: str, value: bytes, ttl_s: int | None = None) -> None: ...
 
 
-# The design's Judge port is added in Step 4.4, once EvalItem and Grades exist (Step 2.1).
+class Gradable(Protocol):
+    """What a judge needs to know of a benchmark question (``eval.schema.EvalItem`` is one)."""
+
+    @property
+    def question(self) -> str: ...
+    @property
+    def answer(self) -> str: ...  # the reference answer
+    @property
+    def answerable(self) -> bool: ...
+
+
+class Judge(Protocol):
+    async def grade(self, item: Gradable, answer: Answer) -> Grades: ...
 
 
 class SessionStore(Protocol):

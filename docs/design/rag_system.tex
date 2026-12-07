@@ -1923,6 +1923,19 @@ Keep prompts in versioned files; the prompt version is part of the config hash.
 Verification adds latency. With streaming, tokens are shown immediately and verification
 results arrive as a final event that marks sentences; that trade-off is worth discussing.
 
+\textbf{Rules.} An answer with no supported sentence becomes ``not found''. A checker reply that
+cannot be parsed fails the request; it is never counted as supported. The verifier is off by
+default, and benchmark rows record verdicts, faithfulness and the checker's own tokens and cost.
+
+\textbf{First measurement (50 MultiHop-RAG dev questions, llama3.2, so a pipeline check rather
+than a quality result).} The NLI checker removed 8--10 of 16 correct answers: it cannot confirm a
+bare entity (``Google'') or a sentence that needs two sources together, because NLI compares one
+premise with one full sentence. The LLM checker lost 1. The two agreed on only 21 of 40
+sentences. NLI would need the answer rewritten as a full sentence with the question folded in;
+the LLM checker is the candidate, to be measured with a stronger model at the end-of-week-4
+milestone. Faithfulness measured by the same checker that enforces it rises by construction, so
+the judge validated in Section~\ref{sec:eval} measures it independently.
+
 \subsection{Caching}
 
 \begin{center}

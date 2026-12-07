@@ -115,7 +115,7 @@ def strip_markers(sentence: str) -> str:
     return re.sub(r"\s+([.,;:!?])", r"\1", claim)
 
 
-class _Plan:
+class SentencePlan:
     """What to check each sentence against, decided before anything is asked."""
 
     def __init__(self, answer: str, cited: Mapping[int, Chunk]) -> None:
@@ -155,7 +155,7 @@ _JSON = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
 _YES, _NO = {"true", "yes", "supported"}, {"false", "no", "unsupported"}
 
 
-def _verdicts(reply: str, expected: int) -> list[bool]:
+def parse_verdicts(reply: str, expected: int) -> list[bool]:
     text = reply.strip()
     found = _JSON.search(text)
     if found is None:
@@ -182,7 +182,7 @@ def _verdicts(reply: str, expected: int) -> list[bool]:
     return verdicts
 
 
-def _usage(completion: Completion) -> dict[str, float]:
+def completion_usage(completion: Completion) -> dict[str, float]:
     usage = {
         "input_tokens": float(completion.input_tokens),
         "output_tokens": float(completion.output_tokens),
@@ -200,7 +200,7 @@ class LLMVerifier:
         self.llm = llm
 
     async def verify(self, answer: str, cited: Mapping[int, Chunk]) -> Verification:
-        plan = _Plan(answer, cited)
+        plan = SentencePlan(answer, cited)
         asked = [i for i, sources in enumerate(plan.sources) if sources is not None]
         if not asked:
             return plan.result({}, {})
@@ -219,8 +219,8 @@ class LLMVerifier:
             max_tokens=max(64, 12 * len(asked)),
             temperature=0.0,
         )
-        flags = _verdicts(completion.text, len(asked))
-        return plan.result(dict(zip(asked, flags, strict=True)), _usage(completion))
+        flags = parse_verdicts(completion.text, len(asked))
+        return plan.result(dict(zip(asked, flags, strict=True)), completion_usage(completion))
 
 
 # --- the NLI check -------------------------------------------------------------------------------
@@ -279,7 +279,7 @@ class NLIVerifier:
         return scores
 
     async def verify(self, answer: str, cited: Mapping[int, Chunk]) -> Verification:
-        plan = _Plan(answer, cited)
+        plan = SentencePlan(answer, cited)
         pairs: list[tuple[str, str]] = []
         owner: list[int] = []
         for i, sources in enumerate(plan.sources):

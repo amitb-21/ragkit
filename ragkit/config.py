@@ -322,6 +322,8 @@ class CacheConfig(_Section):
 class JudgeConfig(_Section):
     type: str = "llm-judge"
     llm: LLMConfig = LLMConfig(base_url="http://localhost:11434/v1", model="judge-model")
+    correctness_prompt: str = "judge_correctness_v1"  # eval/prompts/
+    faithfulness_prompt: str = "judge_faithfulness_v1"
 
 
 class EvalConfig(_Section):

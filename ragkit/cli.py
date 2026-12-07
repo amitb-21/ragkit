@@ -718,6 +718,217 @@ def eval_calibrate_abstention(
         typer.echo(f"plot: {plot.as_posix()}")
 
 
+JudgeConfigOption = Annotated[
+    Path, typer.Option("--config", help="Configuration with the judge model (eval.judge).")
+]
+ResultsDirOption = Annotated[Path, typer.Option("--results-dir")]
+EstimateOption = Annotated[
+    bool, typer.Option("--estimate", help="Price the judge's calls without making any.")
+]
+
+
+def _fail(exc: Exception) -> typer.Exit:
+    typer.echo(f"error: {exc}", err=True)
+    return typer.Exit(code=1)
+
+
+def _show_estimate(model: str, estimate: Any) -> None:
+    cost = "unknown (no price)" if estimate.cost_usd is None else f"${estimate.cost_usd:.4f}"
+    typer.echo(
+        f"estimated for {model}: {estimate.calls} calls, {estimate.input_tokens} input tokens, "
+        f"up to {estimate.output_tokens} output tokens, at most {cost}"
+    )
+
+
+@evaluate.command("label-sample")
+def eval_label_sample(
+    short_run: Annotated[str, typer.Option("--short-run", help="Run labelled for correctness.")],
+    long_run: Annotated[
+        str, typer.Option("--long-run", help="Full-sentence run, also labelled for support.")
+    ],
+    form: Annotated[Path, typer.Option("--form")] = Path("data/labels/multihop-dev-v1.md"),
+    config: JudgeConfigOption = Path("configs/bench/mh-verify-none.yaml"),
+    n_short: Annotated[int, typer.Option("--n-short")] = 25,
+    n_long: Annotated[int, typer.Option("--n-long")] = 25,
+    data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
+    results_dir: ResultsDirOption = Path("eval/results"),
+) -> None:
+    """Sample answers of two MultiHop-RAG runs into a form to fill in (calls no LLM)."""
+    from eval import judging
+    from eval.benchmarks import multihop_rag
+
+    try:
+        loaded = load_runtime_config(config)
+        adapter = multihop_rag.adapter_for(data_dir, Path(loaded.eval.splits_dir))
+        count = asyncio.run(
+            judging.make_form(
+                adapter,
+                loaded,
+                short_run,
+                long_run,
+                form,
+                results_dir=results_dir,
+                n_short=n_short,
+                n_long=n_long,
+                progress=lambda message: typer.echo(message, err=True),
+            )
+        )
+    except ValueError as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"{count} answers to label: {form.resolve()}")
+
+
+@evaluate.command("label")
+def eval_label(
+    form: Annotated[Path, typer.Argument()] = Path("data/labels/multihop-dev-v1.md"),
+) -> None:
+    """Fill in a labelling form at the terminal, one empty field at a time (q stops)."""
+    from eval import labelling
+
+    try:
+        items = labelling.read_items(form.with_suffix(".items.jsonl"))
+        text = form.read_text(encoding="utf-8")
+        labels = labelling.parse_form(text, items)
+        typer.echo(labelling.INSTRUCTIONS)
+        for item in items:
+            label = labels[item.key]
+            fields = [("correctness", label.correctness)]
+            fields += [(f"s{i}", value) for i, value in enumerate(label.sentences, start=1)]
+            empty = [name for name, value in fields if value is None]
+            if not empty:
+                continue
+            block = labelling.render_form([item]).split("\n---\n\n", 1)[1]
+            typer.echo(block)
+            for name in empty:
+                allowed = ("0", "1", "2") if name == "correctness" else ("y", "n")
+                while True:
+                    value = (
+                        typer.prompt(
+                            f"{item.key} {name} ({'/'.join(allowed)}, Enter skips, q stops)",
+                            default="",
+                            show_default=False,
+                        )
+                        .strip()
+                        .lower()
+                    )
+                    if value in (*allowed, "", "q"):
+                        break
+                if value == "q":
+                    return
+                if value:
+                    text = labelling.set_label(text, item.key, name, value)
+                    form.write_text(text, encoding="utf-8", newline="\n")
+    except ValueError as exc:
+        raise _fail(exc) from exc
+
+
+@evaluate.command("judge-agreement")
+def eval_judge_agreement(
+    form: Annotated[Path, typer.Argument()] = Path("data/labels/multihop-dev-v1.md"),
+    config: JudgeConfigOption = Path("configs/judge-ollama.yaml"),
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Default: eval/labels/<form>-<model>.json")
+    ] = None,
+    results_dir: ResultsDirOption = Path("eval/results"),
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 1,
+    estimate: EstimateOption = False,
+) -> None:
+    """Cohen's kappa between your labels and the judge."""
+    from eval import judging
+    from eval.judge import build_judge
+
+    try:
+        loaded = load_runtime_config(config)
+        model = loaded.eval.judge.llm.model
+        if estimate:
+            _show_estimate(model, asyncio.run(judging.estimate_agreement(loaded, form)))
+            return
+        target = out or Path("eval/labels") / f"{form.stem}-{model.replace(':', '-')}.json"
+        measured = asyncio.run(
+            judging.measure_agreement(
+                loaded,
+                form,
+                build_judge(loaded),
+                out=target,
+                results_dir=results_dir,
+                concurrency=concurrency,
+            )
+        )
+    except (ValueError, LLMError) as exc:
+        raise _fail(exc) from exc
+    found = measured.agreement
+    typer.echo(f"judge: {model}   labelled answers: {measured.labelled}")
+    for name, result in (
+        ("correctness (0/1/2)", found.correctness),
+        ("faithfulness (per sentence)", found.faithfulness),
+    ):
+        if result is None:
+            typer.echo(f"{name}: nothing to compare")
+            continue
+        kappa = "undefined" if result.kappa is None else f"{result.kappa:.3f}"
+        if result.low is not None:
+            kappa += f"  95% CI [{result.low:.3f}, {result.high:.3f}]"
+        typer.echo(f"{name}: n={result.n}  agreement {result.observed:.3f}  kappa {kappa}")
+        for (mine, theirs), count in sorted(result.table.items()):
+            typer.echo(f"    you {mine}, judge {theirs}: {count}")
+    typer.echo(f"abstentions scored by rule (left out): {found.rule_graded}")
+    if found.failed:
+        typer.echo(f"warning: the judge gave no grade for {found.failed} answers", err=True)
+    typer.echo(f"labels and grades: {measured.path.as_posix()}")
+
+
+@evaluate.command("judge")
+def eval_judge(
+    run_id: Annotated[str, typer.Argument(help="A finished MultiHop-RAG end-to-end run.")],
+    config: JudgeConfigOption = Path("configs/judge-ollama.yaml"),
+    data_dir: Annotated[Path, typer.Option("--data-dir")] = Path("data/benchmarks"),
+    results_dir: ResultsDirOption = Path("eval/results"),
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 1,
+    estimate: EstimateOption = False,
+) -> None:
+    """Grade a run's answers (correctness and faithfulness) and record the result."""
+    from eval import judging
+    from eval.benchmarks import multihop_rag
+    from eval.judge import build_judge
+
+    say = lambda message: typer.echo(message, err=True)  # noqa: E731
+    try:
+        loaded = load_runtime_config(config)
+        adapter = multihop_rag.adapter_for(data_dir, Path(loaded.eval.splits_dir))
+        if estimate:
+            priced = asyncio.run(
+                judging.estimate_run(adapter, loaded, run_id, results_dir=results_dir, progress=say)
+            )
+            _show_estimate(loaded.eval.judge.llm.model, priced)
+            return
+        graded = asyncio.run(
+            judging.grade_run(
+                adapter,
+                loaded,
+                run_id,
+                build_judge(loaded),
+                results_dir=results_dir,
+                concurrency=concurrency,
+                progress=say,
+            )
+        )
+    except (ValueError, LLMError) as exc:
+        raise _fail(exc) from exc
+    record = graded.record
+    typer.echo(f"run: {record.run_id}")
+    for name, summary in record.metrics.items():
+        typer.echo(
+            f"{name:<36} {summary.mean:.4f}  95% CI [{summary.low:.4f}, {summary.high:.4f}]  "
+            f"n={summary.n}"
+        )
+    typer.echo(
+        f"tokens: {record.input_tokens} in, {record.output_tokens} out   "
+        f"cost: ${record.cost_usd:.4f}"
+    )
+    if graded.failed:
+        typer.echo(f"warning: the judge gave no grade for {graded.failed} answers", err=True)
+
+
 @bench.command("context")
 def bench_context(
     run_ids: Annotated[list[str], typer.Argument(help="End-to-end run IDs.")],
