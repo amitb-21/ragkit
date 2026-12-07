@@ -3,9 +3,10 @@
 Writes are one transaction until ``save()``: this process sees them at once, others only after the
 commit, and a process that dies leaves the last saved state. There is nothing to recover.
 
-Scores are inner products, as in the FAISS store. A search without a filter uses the index's HNSW
-index (approximate); with a filter it is exact, because an approximate index filters after finding
-neighbours and can return fewer than ``k``.
+Scores are inner products, as in the FAISS store. A search without a filter may use the index's
+HNSW index (approximate); PostgreSQL's planner scans exactly instead when it judges that cheaper (a
+small index, a large ``k``). With a filter the search is exact, because an approximate index filters
+after finding neighbours and can return fewer than ``k``.
 """
 
 from __future__ import annotations

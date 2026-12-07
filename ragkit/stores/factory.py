@@ -71,6 +71,10 @@ def build_vector_store(
             ) from error
     if meta is not None:
         extra["meta"] = meta
+    if section.type != "pgvector" and "dsn" in section.model_fields_set:
+        # a secret kept in .env for the database store: other stores simply do not get it
+        section = section.model_copy()
+        section.model_fields_set.discard("dsn")
     if section.type == "pgvector" and section.path == VectorStoreConfig().path:
         # base.yaml names the default directory; a database keeps nothing there
         section = VectorStoreConfig(type=section.type)

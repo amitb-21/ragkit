@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 _MIGRATION_LOCK = 0x7261676B  # any constant: processes starting together migrate in turn
@@ -14,6 +15,13 @@ _MIGRATION_LOCK = 0x7261676B  # any constant: processes starting together migrat
 def connect(dsn: str) -> psycopg.Connection[Any]:
     """An autocommit connection. A failure is a ``ValueError`` that does not repeat the DSN."""
     try:
+        conninfo_to_dict(dsn)
+    except psycopg.Error:  # its message quotes the string, password included
+        raise ValueError(
+            "RAG__VECTOR_STORE__DSN is not a valid PostgreSQL connection string "
+            "(expected postgresql://user:password@host:port/database)"
+        ) from None
+    try:
         return psycopg.connect(dsn, autocommit=True, connect_timeout=10)
     except psycopg.Error as error:
         reason = str(error).strip().splitlines()[-1] if str(error).strip() else "no reason given"
@@ -21,7 +29,10 @@ def connect(dsn: str) -> psycopg.Connection[Any]:
 
 
 def _applied(db: psycopg.Connection[Any]) -> set[str]:
-    row = db.execute("SELECT to_regclass('schema_migrations')").fetchone()
+    # the schema tables would be created in, not any schema on the search path
+    row = db.execute(
+        "SELECT to_regclass(quote_ident(current_schema()) || '.schema_migrations')"
+    ).fetchone()
     if row is None or row[0] is None:
         return set()
     return {name for (name,) in db.execute("SELECT name FROM schema_migrations").fetchall()}

@@ -106,3 +106,23 @@ def test_ingest_command_and_search_against_postgres(pg_dsn: str, tmp_path: Path)
     assert "0 new or changed, 1 unchanged" in again.output, again.output
     found = runner.invoke(app, ["search", "apples", "--config", str(config)], env=env)
     assert "Apples are red." in found.output, found.output
+
+
+def test_tables_of_a_schema_further_down_the_search_path_do_not_count(pg_dsn: str) -> None:
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    PgVectorStore(pg_dsn).close()  # tables in the test's schema
+    first = conninfo_to_dict(pg_dsn)["options"].split("search_path=")[1].split(",")[0]
+    second = f"{first}_b"
+    with psycopg.connect(pg_dsn, autocommit=True) as db:
+        db.execute(f"CREATE SCHEMA {second}".encode())
+        try:
+            options = f"-c search_path={second},{first},public -c lock_timeout=10000"
+            PgVectorStore(make_conninfo(pg_dsn, options=options)).close()
+            made = db.execute(
+                "SELECT count(*) FROM pg_tables WHERE schemaname = %s", (second,)
+            ).fetchone()
+            assert made is not None and made[0] == 5  # chunks, meta, generations, manifest, record
+        finally:
+            db.execute(f"DROP SCHEMA {second} CASCADE".encode())
