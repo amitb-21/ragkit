@@ -316,3 +316,17 @@ async def test_the_real_nli_model_tells_a_supported_sentence_from_a_contradicted
         SOURCES,
     )
     assert [ok for _, _, ok in result.sentences] == [True, False]
+
+
+async def test_the_judge_is_told_how_many_verdicts_to_give() -> None:
+    llm = FakeLLM(['{"verdicts": [true, false]}'])
+    await LLMVerifier(llm).verify("One thing [1]. Another thing [2].", SOURCES)
+    asked = llm.calls[0][1].content
+    assert "exactly 2 verdicts" in asked and "not one per source" in asked
+
+
+def test_markers_on_a_line_of_their_own_belong_to_the_sentence_before() -> None:
+    assert split_sentences("It is due in three days.\n[1][2]") == [
+        "It is due in three days. [1][2]"
+    ]
+    assert split_sentences("[1]") == ["[1]"]  # nothing to attach to: no claim, so unsupported

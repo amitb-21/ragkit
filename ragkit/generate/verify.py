@@ -95,7 +95,9 @@ def split_sentences(text: str) -> list[str]:
                 sentences.append(line[start : end.end()].strip())
                 start = end.end()
         tail = line[start:].strip()
-        if tail:
+        if tail and sentences and not _MARKER.sub("", tail).strip():
+            sentences[-1] = f"{sentences[-1]} {tail}"  # citations on a line of their own
+        elif tail:
             sentences.append(tail)
     return sentences
 
@@ -210,6 +212,8 @@ class LLMVerifier:
             claim = contain_source_text(strip_markers(plan.sentences[i]))
             claims.append(f"{position}. (sources: {listed}) {claim}")
         user = "<sources>\n" + "\n".join(lines) + "\n</sources>\n\nSentences:\n" + "\n".join(claims)
+        count = f"exactly {len(asked)} verdict{'s' if len(asked) > 1 else ''}"
+        user += f"\n\nGive {count}: one per sentence, not one per source."
         completion = await self.llm.complete(
             [Message("system", _SYSTEM), Message("user", user)],
             max_tokens=max(64, 12 * len(asked)),

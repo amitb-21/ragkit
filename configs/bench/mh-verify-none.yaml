@@ -1,0 +1,3 @@
+# As mh-verify-nli-flag.yaml without a verifier: the baseline the checks are compared with.
+extends: mh-verify-nli-flag.yaml
+verifier: { type: none }

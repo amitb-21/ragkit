@@ -49,7 +49,9 @@ class Oracle:
     ) -> Completion:
         self.calls += 1
         if messages[0].content.startswith("You check whether"):  # the llm-judge verifier
-            claims = messages[1].content.split("Sentences:")[1].strip().splitlines()
+            claims = (
+                messages[1].content.split("Sentences:")[1].strip().split("\n\n")[0].splitlines()
+            )
             verdicts = json.dumps({"verdicts": [True] * len(claims)})
             return MeteredCompletion(verdicts, 40, 3, "oracle", "stop", cost_usd=self.cost)
         question = messages[1].content.rsplit("Question: ", 1)[1]
