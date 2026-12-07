@@ -897,3 +897,22 @@ document differ, the implementation plan wins.
   documents stay, unless `ingest --prune-missing` is given: it removes what came from that path and
   refuses a path nothing came from. Documents ingested before the manifest are never removed.
 - `IngestPipeline` without a manifest behaves as before (the benchmark runner).
+
+### D98. Step 5.2: pgvector store
+
+- One `chunks` table for all indexes, with an untyped `vector` column (embedders differ in
+  dimension) and one partial HNSW index per index name, created at its first save. Above 2,000
+  dimensions pgvector cannot index, and search is exact.
+- Inner product, as FAISS. Filtered searches are exact, so a selective filter still returns k. If
+  large filtered indexes are too slow, pgvector's iterative index scans are the next thing to try.
+- Writes are one transaction until `save()`. Readers see the last saved state, so the contract suite
+  has per-store expectations for the three tests about a writer in progress (approved).
+- The manifest lives in the same database and commits each change at once; entries are dropped
+  before a write, so a lost write is redone. One ingest at a time per database (advisory lock).
+- `RAG__VECTOR_STORE__DSN` is a secret: never dumped, hashed or repeated in errors, and ignored by
+  the other store types. `localhost` can take seconds per connection with Docker on Windows (IPv6
+  first); use `127.0.0.1`.
+- Migrations in `migrations/` are applied once per schema. They are found relative to the source
+  checkout, so a packaged install or container image has to include them (step with `deploy/`).
+- Not built: a connection pool. Each store holds one connection and runs one statement at a time,
+  which will limit a server under concurrent load.

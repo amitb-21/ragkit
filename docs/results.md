@@ -524,3 +524,21 @@ The local judge (llama3.2) is not validated; the kappa of the paid judge is in t
 - The benchmark's official `accuracy` (0.20 to 0.22) wants a bare answer and does not apply to full
   sentences.
 - Judge and generator are the same model.
+
+## Step 5.2: pgvector against FAISS (SciFact dev, B2, 90 questions, cost $0)
+
+PostgreSQL 17 with pgvector in Docker on the development machine; commit f4a7124.
+
+| Vector store | nDCG@10 | MRR@10 | Recall@10 | Recall@100 | Retrieval per question, mean |
+|---|---|---|---|---|---|
+| FAISS | 0.788 [0.716, 0.853] | 0.760 | 0.899 | 0.967 | 105 ms |
+| pgvector (planner's choice) | 0.788 [0.716, 0.853] | 0.760 | 0.899 | 0.967 | 324 ms |
+| pgvector, HNSW forced | 0.788 [0.716, 0.853] | 0.760 | 0.899 | 0.967 | 182 ms |
+
+- Paired difference to FAISS is 0 on all 90 questions; the top 100 documents were the same, in the
+  same order, in the planner's-choice run.
+- At this size (6,366 chunks) the planner uses the HNSW index for k=10 but scans exactly for k=200,
+  which B2 asks for. So the planner's-choice row checks the store, not approximate search.
+- Chunk-level recall of HNSW against an exact scan, same 90 questions: 0.998 at k=10, 0.998 at k=200.
+- The latencies are single runs, not a performance measurement. The forced row (planner settings
+  passed in the connection string) is not in `runs.jsonl`: its configuration is the second row's.
