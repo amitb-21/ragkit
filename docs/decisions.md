@@ -893,6 +893,7 @@ document differ, the implementation plan wins.
   the file alone is replaced by its ID within a folder ingested later.
 - Behaviour change: two different files may no longer take the same ID across runs (before, the
   second silently replaced the first). It is an error naming both, raised before anything is written.
-- Limits: if the named folder itself is deleted, the command reports "path not found" and its
-  documents stay. Documents ingested before the manifest are counted in a note and never removed.
+- If the named folder or file itself is deleted, the command reports "path not found" and its
+  documents stay, unless `ingest --prune-missing` is given: it removes what came from that path and
+  refuses a path nothing came from. Documents ingested before the manifest are never removed.
 - `IngestPipeline` without a manifest behaves as before (the benchmark runner).

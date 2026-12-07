@@ -242,15 +242,28 @@ class IngestPipeline:
         return report
 
     async def sync(
-        self, index: str, paths: Sequence[Path], loaders: Sequence[Loader]
+        self,
+        index: str,
+        paths: Sequence[Path],
+        loaders: Sequence[Loader],
+        *,
+        prune_missing: bool = False,
     ) -> SyncResult:
         """Bring ``index`` up to date with the files and folders ``paths``: ingest what is new or
-        changed, and remove what came from a file that is gone from one of the folders."""
+        changed, and remove what came from a file that is gone from one of the folders. A path that
+        does not exist is an error, unless ``prune_missing``: then the documents that came from it
+        are removed."""
         if self._manifest is None:
             raise ValueError("syncing needs a manifest")
+        missing = [path.resolve() for path in paths if prune_missing and not path.exists()]
+        paths = [path for path in paths if not (prune_missing and not path.exists())]
         found = discover_files(paths, loaders)
         await self._store.check_embedder(index, self._embedder.fingerprint)
-        assigned = _assign_ids(found.files, await self._manifest.entries(index))
+        known = await self._manifest.entries(index)
+        for root in missing:  # refused before anything is written: it may be a typing mistake
+            if not any(e.source and Path(e.source).is_relative_to(root) for e in known.values()):
+                raise ValueError(f"nothing was ingested from {root.as_posix()}")
+        assigned = _assign_ids(found.files, known)
         failures: list[tuple[Path, str]] = []
         origins: dict[str, Origin] = {}
         loaded: set[str] = set()  # files read successfully
@@ -271,7 +284,8 @@ class IngestPipeline:
             if _same(entry.source) in loaded:
                 return True  # its file no longer yields this ID
             source = Path(entry.source)
-            return not source.is_file() and any(source.is_relative_to(f) for f in folders)
+            roots = [*folders, *missing]
+            return not source.is_file() and any(source.is_relative_to(r) for r in roots)
 
         entries = await self._manifest.entries(index)
         stale = sorted(

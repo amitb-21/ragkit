@@ -160,12 +160,15 @@ class SearchMode(StrEnum):
     bm25 = "bm25"
 
 
-async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
+async def _ingest(
+    config: AppConfig, collection: str, paths: list[Path], prune_missing: bool
+) -> int:
     """Ingest ``paths``; returns the process exit code."""
     loaders: list[Loader] = [
         registry.create("loader", {"type": loader.type}) for loader in config.loaders
     ]
-    discover_files(paths, loaders)  # a bad path is refused before any model is loaded
+    # a bad path is refused before any model is loaded
+    discover_files([p for p in paths if p.exists() or not prune_missing], loaders)
     if config.vector_store.type == "memory":
         typer.echo(
             "warning: the memory vector store keeps nothing after this command ends", err=True
@@ -180,7 +183,7 @@ async def _ingest(config: AppConfig, collection: str, paths: list[Path]) -> int:
             manifest=build_manifest(config),
         )
         index = config.index_name(collection)
-        done = await pipeline.sync(index, paths, loaders)
+        done = await pipeline.sync(index, paths, loaders, prune_missing=prune_missing)
     for path in done.skipped:
         typer.echo(f"skipped (no loader): {path.as_posix()}")
     for path, reason in done.failures:
@@ -206,11 +209,18 @@ def ingest(
     paths: Annotated[list[Path], typer.Argument(help="Files or directories to ingest.")],
     collection: CollectionOption = None,
     config: ConfigOption = None,
+    prune_missing: Annotated[
+        bool,
+        typer.Option(
+            "--prune-missing",
+            help="Remove the documents of a path that was ingested before and no longer exists.",
+        ),
+    ] = False,
 ) -> None:
     """Load, chunk, embed and index documents."""
     try:
         loaded = _config(config)
-        code = asyncio.run(_ingest(loaded, collection or loaded.collection, paths))
+        code = asyncio.run(_ingest(loaded, collection or loaded.collection, paths, prune_missing))
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

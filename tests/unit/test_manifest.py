@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -265,3 +266,73 @@ def test_the_ingest_command_reports_what_changed_and_keeps_one_copy(tmp_path: Pa
     assert "1 new or changed, 0 unchanged, 1 removed" in second.output
     third = run(str(tmp_path / "docs"))
     assert "0 new or changed, 1 unchanged, 0 removed" in third.output
+
+
+# --- paths that no longer exist -------------------------------------------------------------------
+
+
+async def prune(kit: Kit, *paths: Path) -> SyncResult:
+    return await kit.pipeline().sync(INDEX, list(paths), LOADERS, prune_missing=True)
+
+
+async def test_a_deleted_folders_documents_are_removed_only_on_request(tmp_path: Path) -> None:
+    kit = Kit()
+    gone = write(tmp_path / "old" / "x.md", "# X\n\nOld.").parent
+    write(tmp_path / "old" / "deep" / "z.md", "# Z\n\nDeep.")
+    kept = write(tmp_path / "older" / "y.md", "# Y\n\nStays.").parent  # a similar name
+    await kit.sync(gone, kept)
+    shutil.rmtree(gone)
+    with pytest.raises(ValueError, match="path not found"):
+        await kit.sync(gone)
+    assert len(await kit.stored()) == 3
+    done = await prune(kit, gone)
+    assert done.report.deleted == ["deep/z.md", "x.md"]
+    assert list(await kit.stored()) == ["y.md"]
+    assert list(await kit.manifest.entries(INDEX)) == ["y.md"]
+
+
+async def test_a_deleted_file_named_directly_is_removed(tmp_path: Path) -> None:
+    kit = Kit()
+    one = write(tmp_path / "a.md", "# A\n\nOne.")
+    await kit.sync(one)
+    one.unlink()
+    assert (await prune(kit, one)).report.deleted == ["a.md"]
+    assert await kit.stored() == {}
+
+
+async def test_existing_paths_are_ingested_in_the_same_run(tmp_path: Path) -> None:
+    kit = Kit()
+    old = write(tmp_path / "old" / "a.md", "# A\n\nMoved.").parent
+    await kit.sync(old)
+    old.rename(tmp_path / "new")
+    done = await prune(kit, old, tmp_path / "new")
+    assert list(await kit.stored()) == ["a.md"] and done.report.deleted == []
+    assert (await kit.manifest.entries(INDEX))["a.md"].source.endswith("new/a.md")
+
+
+async def test_a_missing_path_nothing_came_from_is_an_error_and_changes_nothing(
+    folder: Path, tmp_path: Path
+) -> None:
+    kit = Kit()
+    with pytest.raises(ValueError, match="nothing was ingested from"):
+        await prune(kit, folder, tmp_path / "typo")
+    assert await kit.stored() == {}
+
+
+def test_the_command_reports_what_pruning_removed(tmp_path: Path) -> None:
+    docs = write(tmp_path / "docs" / "a.md", "# A\n\nOne.").parent
+    config = tmp_path / "cfg.yaml"
+    config.write_text(
+        "chunker: { tokenizer: words }\n"
+        "embedder: { type: fake, model: fake, dim: 16, cache_path: null }\n"
+        f"vector_store: {{ type: faiss, path: '{(tmp_path / 'index').as_posix()}' }}\n",
+        encoding="utf-8",
+    )
+    run = lambda *args: CliRunner().invoke(app, ["ingest", *args, "--config", str(config)])  # noqa: E731
+    assert run(str(docs)).exit_code == 0
+    shutil.rmtree(docs)
+    refused = run(str(docs))
+    assert refused.exit_code == 1 and "path not found" in refused.output
+    done = run("--prune-missing", str(docs))
+    assert done.exit_code == 0, done.output
+    assert "removed: a.md" in done.output and "1 removed" in done.output
