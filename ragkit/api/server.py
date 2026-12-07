@@ -73,9 +73,13 @@ def create_app(*, config: AppConfig | None = None, pipeline: RAGPipeline | None 
 
     @api.get("/readyz", response_model=Readiness)
     async def readyz(request: Request) -> JSONResponse:
-        """Ready once the stores and the embedder are loaded; 503 until then."""
+        """Ready once the stores and the embedder are loaded, and while the store answers; 503
+        otherwise."""
         state = get_state(request)
         if state.ready:
+            if not await state.reachable():
+                gone = Readiness(status="unreachable", detail="the store does not answer")
+                return JSONResponse(gone.model_dump(), status_code=503)
             return JSONResponse(Readiness(status="ready").model_dump(exclude_none=True))
         failed = state.failure is not None
         body = Readiness(status="failed" if failed else "loading", detail=state.failure)

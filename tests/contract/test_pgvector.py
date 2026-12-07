@@ -202,3 +202,18 @@ def test_the_pool_size_comes_from_the_configuration(pg_dsn: str) -> None:
     store = build_vector_store(config)
     assert isinstance(store, PgVectorStore) and store.pool_size == 3
     store.close()
+
+
+def test_the_migrate_command_creates_the_tables(pg_dsn: str, tmp_path: Path) -> None:
+    import psycopg
+    from typer.testing import CliRunner
+
+    from ragkit.cli import app
+
+    config = tmp_path / "cfg.yaml"
+    config.write_text("vector_store: { type: pgvector }\n", encoding="utf-8")
+    env = {"RAG__VECTOR_STORE__DSN": pg_dsn}
+    done = CliRunner().invoke(app, ["migrate", "--config", str(config)], env=env)
+    assert done.exit_code == 0 and "up to date" in done.output, done.output
+    with psycopg.connect(pg_dsn) as db:
+        assert db.execute("SELECT count(*) FROM chunks").fetchone() == (0,)

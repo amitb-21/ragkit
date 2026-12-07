@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Request
 from ragkit.pipeline import RAGPipeline
 
 _log = logging.getLogger(__name__)
+CHECK_TIMEOUT_S = 5.0
 
 
 @dataclass
@@ -32,6 +33,18 @@ class ServerState:
         except Exception as error:  # the cause goes to /readyz; the process stays up
             _log.exception("loading the stores failed")
             self.failure = f"{type(error).__name__}: {error}"
+
+    async def reachable(self) -> bool:
+        """Whether the store still answers (a database can go away after start-up)."""
+        check = getattr(self.pipeline.retriever, "check", None)
+        if check is None:
+            return True
+        try:
+            await asyncio.wait_for(check(self.default_collection), CHECK_TIMEOUT_S)
+        except Exception:  # the cause goes to the log; it may name hosts and users
+            _log.warning("the store does not answer", exc_info=True)
+            return False
+        return True
 
 
 def get_state(request: Request) -> ServerState:

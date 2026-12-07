@@ -69,6 +69,10 @@ class CollectionRetriever:
         if close is not None:
             await asyncio.to_thread(close)
 
+    async def check(self, collection: str) -> None:
+        """Raises if the store cannot be reached."""
+        await self._store.generation(self._config.index_name(collection))
+
     async def warm(self, collection: str) -> None:
         """Load a collection and run its embedder once, so that the first question is not the
         one that pays for starting the model (the run is off the event loop)."""

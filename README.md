@@ -3,7 +3,29 @@
 A modular retrieval-augmented generation (RAG) question-answering system with an evaluation
 harness and public-benchmark testing.
 
-> Status: project skeleton (Step 0.1). Quick start, results and limitations are added later.
+## Quick start (Docker)
+
+Needs Docker and [uv](https://docs.astral.sh/uv/). From the repository root, three commands:
+
+```
+uv run --no-project deploy/init_env.py --local-llm
+docker compose -f deploy/compose.yaml up -d --build
+curl -X POST http://127.0.0.1:8000/v1/ask -H "Content-Type: application/json" -d "{\"question\": \"How many days of annual leave do full-time staff get?\"}"
+```
+
+(In Windows PowerShell, type `curl.exe` and put the JSON in single quotes.)
+
+The first command writes `deploy/.env` with a random database password. The second starts the API,
+PostgreSQL, Redis and a local model, and ingests `deploy/sample-docs/`. The first start downloads
+several GB. Check `http://127.0.0.1:8000/readyz`; the sample documents are searchable once the
+`worker` container has exited (`docker compose -f deploy/compose.yaml logs worker`).
+
+- **Your own documents:** set `RAGKIT_DOCS` to a folder (in `deploy/.env`), then
+  `docker compose -f deploy/compose.yaml run --rm worker`. Run it again after changes.
+- **Hosted model (paid):** leave out `--local-llm` and add `RAG__LLM__API_KEY` to `deploy/.env`.
+- **Stop:** `docker compose -f deploy/compose.yaml down` (add `-v` to delete the data).
+
+The API listens on this machine only: it has no authentication yet.
 
 ## Development
 

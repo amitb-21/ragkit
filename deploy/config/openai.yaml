@@ -1,0 +1,4 @@
+# The compose stack with the hosted model of configs/base.yaml (paid: needs RAG__LLM__API_KEY in
+# deploy/.env). The vectors are in PostgreSQL; RAG__VECTOR_STORE__DSN is set by compose.
+extends: ../../configs/base.yaml
+vector_store: { type: pgvector }

@@ -1,0 +1,86 @@
+# The local stack (design 21.2). From the repository root:
+#   uv run --no-project deploy/init_env.py --local-llm     # writes deploy/.env
+#   docker compose -f deploy/compose.yaml up -d --build
+name: ragkit
+
+x-app: &app
+  image: ragkit:latest
+  build: { context: .., dockerfile: deploy/docker/api.Dockerfile }
+
+x-env: &env
+  RAGKIT_CONFIG: ${RAGKIT_CONFIG:-/app/deploy/config/openai.yaml}
+  RAG__VECTOR_STORE__DSN: postgresql://rag:${POSTGRES_PASSWORD:?run deploy/init_env.py first}@db:5432/rag
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_DB: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/init_env.py first}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rag", "-d", "rag", "-h", "127.0.0.1"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:                      # the cache and job queue arrive in phases 6 and 7; unused until then
+    image: redis:7
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
+    restart: unless-stopped
+
+  migrate:                    # creates the tables, then exits
+    <<: *app
+    command: ["ragkit", "migrate", "--config", "${RAGKIT_CONFIG:-/app/deploy/config/openai.yaml}"]
+    environment: *env
+    volumes: [./config:/app/deploy/config:ro]
+    depends_on: { db: { condition: service_healthy } }
+
+  worker:                     # ingests the documents folder once, then exits (a queue: step 7.1)
+    <<: *app
+    command: ["ragkit", "ingest", "/docs", "--config", "${RAGKIT_CONFIG:-/app/deploy/config/openai.yaml}"]
+    environment: *env
+    volumes:
+      - models:/models
+      - appdata:/app/data
+      - ./config:/app/deploy/config:ro
+      - ${RAGKIT_DOCS:-./sample-docs}:/docs:ro
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      RAG__LLM__API_KEY: ${RAG__LLM__API_KEY:-}
+    volumes:
+      - models:/models
+      - appdata:/app/data
+      - ./config:/app/deploy/config:ro
+    ports: ["127.0.0.1:${RAGKIT_PORT:-8000}:8000"]    # there is no authentication yet
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      ollama-pull: { condition: service_completed_successfully, required: false }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=8)"]
+      interval: 10s
+      timeout: 10s
+      start_period: 300s      # the first start downloads the models
+      retries: 6
+    restart: unless-stopped
+
+  ollama:                     # optional local model: profile local-llm
+    image: ollama/ollama
+    profiles: ["local-llm"]
+    volumes: [ollama:/root/.ollama]
+    healthcheck: { test: ["CMD", "ollama", "list"], interval: 5s, retries: 30 }
+    restart: unless-stopped
+
+  ollama-pull:
+    image: ollama/ollama
+    profiles: ["local-llm"]
+    environment: { OLLAMA_HOST: "http://ollama:11434" }
+    entrypoint: ["ollama", "pull", "llama3.2"]
+    depends_on: { ollama: { condition: service_healthy } }
+
+volumes: { pg: {}, models: {}, appdata: {}, ollama: {} }

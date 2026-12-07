@@ -205,6 +205,25 @@ async def _ingest(
 
 
 @app.command()
+def migrate(config: ConfigOption = None) -> None:
+    """Create or update the database tables (pgvector), before the service starts."""
+    try:
+        loaded = _config(config)
+        kind = loaded.vector_store.type
+        if kind != "pgvector":
+            typer.echo(f"nothing to migrate: the {kind} store has no database")
+            return
+        store = build_vector_store(loaded)  # opening it applies the migrations
+        close = getattr(store, "close", None)
+        if close is not None:
+            close()
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo("the database is up to date")
+
+
+@app.command()
 def ingest(
     paths: Annotated[list[Path], typer.Argument(help="Files or directories to ingest.")],
     collection: CollectionOption = None,

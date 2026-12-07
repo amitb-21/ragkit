@@ -1,0 +1,9 @@
+# The compose stack with the Ollama service of profile local-llm. No key, no cost.
+extends: openai.yaml
+llm:
+  base_url: http://ollama:11434/v1
+  model: llama3.2
+  use_api_key: false
+  timeout_s: 300                     # a model on the CPU is slow
+  max_tokens_param: max_tokens
+  reasoning_effort: null
