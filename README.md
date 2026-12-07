@@ -24,6 +24,8 @@ several GB. Check `http://127.0.0.1:8000/readyz`; the sample documents are searc
   `docker compose -f deploy/compose.yaml run --rm worker`. Run it again after changes.
 - **Hosted model (paid):** leave out `--local-llm` and add `RAG__LLM__API_KEY` to `deploy/.env`.
 - **Stop:** `docker compose -f deploy/compose.yaml down` (add `-v` to delete the data).
+- **Password errors:** the database keeps the password it was first created with. If `deploy/.env`
+  was deleted or the stack was started from another copy, remove the data with `down -v`.
 
 The API listens on this machine only: it has no authentication yet.
 

@@ -921,3 +921,14 @@ document differ, the implementation plan wins.
   use trust authentication on a local port, and a test scans the repository for literal passwords.
   Commits c1200a3 to bdd3713 still contain the dummy password of the local test database.
 - CI has an `integration` job with a `pgvector/pgvector:pg16` service.
+
+### D99. Step 5.3: Docker and compose
+
+- The worker is a one-shot `ragkit ingest` of the documents folder (chosen by the user); the design's
+  queue consumer `ragkit.worker` arrives with the queue in step 7.1. Redis runs but nothing uses it
+  until phases 6 and 7.
+- Differences from the design's listings: packages are installed with `uv` from `uv.lock` (not
+  unpinned `pip`); the API is published on 127.0.0.1 only, since it has no authentication; the
+  database password is random, made by `deploy/init_env.py` into `deploy/.env` (not `rag`/`rag`);
+  `migrate` (`ragkit migrate`) and `ollama-pull` are one-shot services.
+- `/readyz` also asks the store each time, and answers 503 `unreachable` while it does not respond.

@@ -542,3 +542,12 @@ PostgreSQL 17 with pgvector in Docker on the development machine; commit f4a7124
 - Chunk-level recall of HNSW against an exact scan, same 90 questions: 0.998 at k=10, 0.998 at k=200.
 - The latencies are single runs, not a performance measurement. The forced row (planner settings
   passed in the connection string) is not in `runs.jsonl`: its configuration is the second row's.
+
+## Step 5.3: compose stack from a fresh clone (local llama3.2 on CPU, cost $0)
+
+A pipeline check, not a quality result. Three README commands on a clean clone; image 1.72 GB.
+
+- `/readyz` 200; both sample documents ingested by the worker; two questions answered with a
+  citation, one unrelated question answered "not found".
+- With the database stopped: `/readyz` 503, `/healthz` 200; ready again after it restarted.
+- Running the worker again: 0 new, 2 unchanged.
