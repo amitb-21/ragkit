@@ -469,3 +469,28 @@ says nothing about whether the checker is right.
   correct answers are lost.
 - A paid measurement is configured (`mh-verify-openai.yaml`, gpt-6-luna, 50 questions, estimated at
   most $0.05) and has not been run.
+
+## Step 4.4: LLM judge (local checks only, cost $0). Kappa: waiting for the human labels
+
+**No judged number below is validated.** The agreement between the judge and a person has not been
+measured yet.
+
+- Labelling form: 50 MultiHop-RAG dev answers in `data/labels/multihop-dev-v1.md` (not committed: it
+  holds dataset text). 25 full-sentence llama3.2 answers (46 sentences) and 25 gpt-6-luna answers of
+  the cap-2 run, 4 of the 50 abstentions. Types: 20 comparison, 17 inference, 11 temporal, 2 null
+  (the systems rarely answer null questions, so there are few to grade).
+- llama3.2 as judge on the 50-question llama3.2 run: correct (score 2) 0.548, faithfulness 0.643,
+  no grade for 8 of 50 (it returned several verdicts for one sentence). It runs; it is not a judge to
+  trust.
+- `eval judge-agreement` was run once on random made-up labels, outside the repository, to check the
+  command end to end (kappa about 0, as random labels should give). Not recorded.
+
+### Milestone paid run (proposed, not run): gpt-6-luna as generator, verifier and judge
+
+| Part | Estimated, at most |
+|---|---|
+| 50 dev questions, `answer_v1`, verifier `llm-judge` flag | $0.050 |
+| The same 50 without a verifier | $0.023 |
+| Judge over both runs | $0.020 |
+| Judge over the 50 labelled answers (the kappa) | $0.012 |
+| Total | about $0.11 |

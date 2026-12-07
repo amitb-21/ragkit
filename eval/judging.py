@@ -23,7 +23,7 @@ from eval.stats import bootstrap_ci
 from ragkit.config import AppConfig
 from ragkit.generate.llm.base import BaseLLMClient, LLMError, MeteredCompletion, Usage
 from ragkit.generate.llm.factory import build_llm
-from ragkit.models import Answer, Chunk, Completion, Message
+from ragkit.models import Answer, Chunk, Completion, Grades, Message
 from ragkit.tokenize import create_tokenizer
 
 Progress = Callable[[str], None]
@@ -134,7 +134,9 @@ async def grade_run(
         async with gate:
             try:
                 grades = await judge.grade(item, answer)
-            except (JudgeError, LLMError) as error:
+            except JudgeError as error:
+                return {**out, "usage": error.usage, "error": str(error)}
+            except LLMError as error:
                 return {**out, "error": str(error)}
         metrics = {
             "judge_correctness": float(grades.correctness),
@@ -302,7 +304,7 @@ async def measure_agreement(
     rows = []
     for item in items:
         label, grade = labels[item.key], grades.get(item.key)
-        graded = None if isinstance(grade, str) else grade
+        graded = grade if isinstance(grade, Grades) else None
         rows.append(
             {
                 "key": item.key,
@@ -314,7 +316,7 @@ async def measure_agreement(
                 "label_sentences": list(label.sentences),
                 "judge_correctness": None if graded is None else graded.correctness,
                 "judge_sentences": None if graded is None else [s[2] for s in graded.sentences],
-                "error": grade if isinstance(grade, str) else None,
+                "error": grade.message if isinstance(grade, labelling.Failure) else None,
             }
         )
     section = config.eval.judge
@@ -340,7 +342,7 @@ async def measure_agreement(
             metrics[f"kappa_{name}"] = MetricSummary(
                 mean=result.kappa, low=result.low, high=result.high, n=result.n
             )
-    usage = [g.usage for g in grades.values() if not isinstance(g, str)]
+    usage = [g.usage for g in grades.values()]
     now = datetime.now(UTC)
     record = RunRecord(
         run_id=f"{now:%Y%m%dT%H%M%S%f}-judge-agreement-{form.stem}",

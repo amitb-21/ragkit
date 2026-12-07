@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,10 @@ SCORE_TOKENS = 150  # a score and one sentence of reason
 class JudgeError(ValueError):
     """The judge's reply gives no grade. Never read as any particular score."""
 
+    def __init__(self, message: str, usage: Mapping[str, float] | None = None) -> None:
+        super().__init__(message)
+        self.usage = dict(usage or {})  # of the calls made for this answer, which were paid for
+
 
 def load_prompt(version: str) -> tuple[str, str]:
     """The system and user parts of ``eval/prompts/<version>.txt``."""
@@ -61,6 +65,10 @@ def _score(reply: str) -> tuple[int, str]:
     if type(score) is not int or score not in (0, 1, 2):
         raise JudgeError(f"the judge's reply gives no score of 0, 1 or 2: {reply[:80]!r}")
     return score, str(data.get("reason", ""))
+
+
+def _add(usage: Mapping[str, float], more: Mapping[str, float]) -> dict[str, float]:
+    return {name: usage.get(name, 0) + more.get(name, 0) for name in {**usage, **more}}
 
 
 @register("judge", "llm-judge")
@@ -95,10 +103,12 @@ class LLMJudge:
             temperature=0.0,
         )
         usage = completion_usage(completion)
-        score, reason = _score(completion.text)
-        sentences, more = await self._support(item.question, answer)
-        for name, value in more.items():
-            usage[name] = usage.get(name, 0) + value
+        try:
+            score, reason = _score(completion.text)
+            sentences, more = await self._support(item.question, answer)
+        except JudgeError as error:
+            raise JudgeError(str(error), _add(usage, error.usage)) from error
+        usage = _add(usage, more)
         return Grades(score, reason, sentences=sentences, usage=usage)
 
     async def _support(
@@ -140,7 +150,7 @@ class LLMJudge:
         try:
             flags = parse_verdicts(completion.text, len(asked))
         except VerificationError as error:
-            raise JudgeError(str(error)) from error
+            raise JudgeError(str(error), completion_usage(completion)) from error
         verdicts = dict(zip(asked, flags, strict=True))
         return plan.result(verdicts, {}).sentences, completion_usage(completion)
 

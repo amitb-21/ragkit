@@ -333,22 +333,32 @@ def as_answer(item: LabelItem) -> Answer:
     return Answer(status, item.answer, context=context)
 
 
+@dataclass(frozen=True)
+class Failure:
+    """An item the judge gave no grade for, with what asking still used."""
+
+    message: str
+    usage: Mapping[str, float]
+
+
 async def grade_items(
     items: Sequence[LabelItem],
     labels: Mapping[str, Label],
     judge: LLMJudge,
     *,
     concurrency: int = 4,
-) -> dict[str, Grades | str]:
-    """The judge's grades of every labelled item; a text says why one could not be graded."""
+) -> dict[str, Grades | Failure]:
+    """The judge's grades of every labelled item, or why one could not be graded."""
     gate = asyncio.Semaphore(concurrency)
 
-    async def one(item: LabelItem) -> tuple[str, Grades | str]:
+    async def one(item: LabelItem) -> tuple[str, Grades | Failure]:
         async with gate:
             try:
                 return item.key, await judge.grade(_Question(item), as_answer(item))
-            except (JudgeError, LLMError) as error:
-                return item.key, str(error)
+            except JudgeError as error:
+                return item.key, Failure(str(error), error.usage)
+            except LLMError as error:
+                return item.key, Failure(str(error), {})
 
     wanted = [item for item in items if not labels[item.key].empty]
     return dict(await asyncio.gather(*(one(item) for item in wanted)))
@@ -374,7 +384,7 @@ class _Question:
 def agreement(
     items: Sequence[LabelItem],
     labels: Mapping[str, Label],
-    grades: Mapping[str, Grades | str],
+    grades: Mapping[str, Grades | Failure],
 ) -> Agreement:
     scores: list[tuple[int, int]] = []
     support: list[tuple[int, int]] = []
@@ -383,7 +393,7 @@ def agreement(
         grade = grades.get(item.key)
         if grade is None:
             continue
-        if isinstance(grade, str):
+        if isinstance(grade, Failure):
             failed += 1
             continue
         label = labels[item.key]

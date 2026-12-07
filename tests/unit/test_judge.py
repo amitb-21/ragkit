@@ -158,3 +158,11 @@ def test_a_judge_on_the_answer_models_server_uses_its_key_and_no_other_server_do
         eval={"judge": {"llm": {"base_url": "http://localhost:11434/v1", "model": "m"}}},
     )
     assert judge_llm_settings(other).api_key is None
+
+
+async def test_a_failed_grade_still_says_what_its_calls_used() -> None:
+    llm = FakeLLM(['{"score": 2, "reason": "ok"}', "no verdicts here"])
+    with pytest.raises(JudgeError) as failure:
+        await LLMJudge(llm).grade(Item(), answered("Google [1].", SOURCES))
+    one = await LLMJudge(FakeLLM(['{"score": 2}'])).grade(Item(), answered("Google [1]."))
+    assert failure.value.usage["input_tokens"] > one.usage["input_tokens"]

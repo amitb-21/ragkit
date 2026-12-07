@@ -207,3 +207,24 @@ async def test_agreement_saves_labels_without_dataset_text_and_a_results_row(
     assert all(s[2][:40] not in flat for item in items for s in item.sources)
     rows = (tmp_path / "results" / "runs.jsonl").read_text("utf-8").splitlines()
     assert RunRecord.model_validate_json(rows[-1]).config_name == "judge-agreement"
+
+
+async def test_the_row_counts_what_failed_grades_cost(
+    adapter: MultiHopRagAdapter, tmp_path: Path
+) -> None:
+    class Mumbling(Referee):
+        async def complete(
+            self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0
+        ) -> Completion:
+            self.calls += 1
+            return MeteredCompletion("hm", 50, 5, "referee", "stop", cost_usd=0.001)
+
+    config = make_config(tmp_path)
+    done = await run(adapter, config, Oracle(adapter), tmp_path)
+    referee = Mumbling()
+    graded = await judging.grade_run(
+        adapter, config, done.record.run_id, LLMJudge(referee), results_dir=tmp_path / "results"
+    )
+    assert graded.failed == referee.calls > 0
+    assert graded.record.cost_usd == pytest.approx(referee.calls * 0.001)
+    assert graded.record.input_tokens == referee.calls * 50

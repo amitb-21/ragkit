@@ -1,0 +1,3 @@
+# As mh-verify-openai.yaml without a verifier: what the check is compared with. PAID.
+extends: mh-verify-openai.yaml
+verifier: { type: none }

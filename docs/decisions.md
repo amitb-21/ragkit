@@ -852,3 +852,19 @@ document differ, the implementation plan wins.
   real model.
 - `Verification` gained `usage` and `initial` (the first answer's verdicts when a policy changed it).
   An existing test case that used `nli` as an unknown verifier now uses another name.
+
+### D95. Step 4.4: the judge and its validation
+
+- The judge grades correctness (0/1/2, the rubric of design 13.3) and, as design 12.4 asks,
+  faithfulness per sentence, with its own prompt and the question given, so that a bare name is read
+  as the answer. The user chose both. Prompts are versioned files in `eval/prompts/`.
+- The rubric says "an answer to a question" instead of "about technical documentation", and states
+  what the design left implicit: abstentions are scored by rule (2 if unanswerable, else 0).
+  Rule-graded answers are left out of kappa, which would otherwise be inflated.
+- Kappa is unweighted (design 13.3), with a bootstrap interval over items.
+- About 50 labelled answers instead of the plan's 100 (the user's choice); expect a wide interval.
+- The form and its items stay in `data/`; `eval/labels/` gets the labels, the judge's grades, the
+  question IDs and the system's answers.
+- A judge without a key of its own uses the answer model's key only on the same server.
+- `Judge.grade` takes anything with a question, a reference answer and `answerable`, so that
+  `ragkit/` does not import `eval/`.
