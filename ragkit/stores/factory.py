@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from ragkit import registry
-from ragkit.config import AppConfig
-from ragkit.ingest.manifest import MemoryManifest, SqliteManifest
+from ragkit.config import AppConfig, VectorStoreConfig
+from ragkit.ingest.manifest import MemoryManifest, PgManifest, SqliteManifest
 from ragkit.ports import KeywordIndex, Manifest, VectorStore
 from ragkit.stores.index_meta import IndexMetaStore
 from ragkit.stores.keyword import bm25 as _bm25  # noqa: F401  (registers "bm25")
-from ragkit.stores.lock import writer_lock
+from ragkit.stores.lock import pg_writer_lock, writer_lock
 from ragkit.stores.vector import memory_store as _memory  # noqa: F401  (registers "memory")
 
 
@@ -60,22 +60,48 @@ def build_vector_store(
                 "uv sync --all-extras --no-extra cuda"
             ) from error
     extra: dict[str, Any] = {"recover": True} if recover else {}
+    if section.type == "pgvector":
+        extra["dsn"] = _dsn(config)  # a secret: not part of the dumped section
+        try:
+            from ragkit.stores.vector import pgvector_store as _pg  # noqa: F401  (registers it)
+        except ImportError as error:
+            raise ValueError(
+                "the pgvector store needs the 'pgvector' extra: "
+                "uv sync --all-extras --no-extra cuda"
+            ) from error
     if meta is not None:
         extra["meta"] = meta
+    if section.type == "pgvector" and section.path == VectorStoreConfig().path:
+        # base.yaml names the default directory; a database keeps nothing there
+        section = VectorStoreConfig(type=section.type)
     store: VectorStore = _create("vector_store", section, **extra)
     return store
 
 
+def _dsn(config: AppConfig) -> str:
+    dsn = config.vector_store.dsn
+    if dsn is None:
+        raise ValueError(
+            "the pgvector store needs a connection string: set RAG__VECTOR_STORE__DSN, for "
+            "example in .env"
+        )
+    return dsn.get_secret_value()
+
+
 def build_manifest(config: AppConfig) -> Manifest:
     """The manifest beside the configured vector store."""
+    if config.vector_store.type == "pgvector":
+        return PgManifest(_dsn(config))
     if config.vector_store.type == "memory":
         return MemoryManifest()
     return SqliteManifest(Path(config.vector_store.path) / "manifest.sqlite")
 
 
 def ingest_lock(config: AppConfig) -> AbstractContextManager[None]:
-    """Held by an ingest from before it opens the vector store until it is done. Only the FAISS
-    store keeps files that need it."""
+    """Held by an ingest from before it opens the vector store until it is done: one writer at a
+    time, for the FAISS files and for a PostgreSQL database."""
+    if config.vector_store.type == "pgvector":
+        return pg_writer_lock(_dsn(config))
     if config.vector_store.type == "faiss":
         return writer_lock(config.vector_store.path)
     return nullcontext()

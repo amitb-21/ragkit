@@ -1,0 +1,4 @@
+# B2 with the vectors in PostgreSQL (step 5.2), to compare with the FAISS run of b2-hybrid.yaml.
+# Needs RAG__VECTOR_STORE__DSN.
+extends: b2-hybrid.yaml
+vector_store: { type: pgvector }

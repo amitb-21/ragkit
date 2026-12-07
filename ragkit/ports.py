@@ -162,6 +162,7 @@ class Cache(Protocol):
     async def set(self, key: str, value: bytes, ttl_s: int | None = None) -> None: ...
 
 
+@runtime_checkable
 class Manifest(Protocol):
     """What each index holds, from which source (design 7.4), by document ID."""
 

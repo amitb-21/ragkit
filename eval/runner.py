@@ -149,7 +149,9 @@ async def dense_index(
     )
     index = config.index_name(f"{collection}-{key[:8]}")
     persistent = config.vector_store.type != "memory"
-    marker = Path(config.vector_store.path) / f"{quote(index, safe='')}.complete.json"
+    kind = config.vector_store.type  # one index name can exist in more than one kind of store
+    suffix = ".complete.json" if kind == "faiss" else f".{kind}.complete.json"
+    marker = Path(config.vector_store.path) / f"{quote(index, safe='')}{suffix}"
     store = None
     if persistent and marker.is_file():
         reader = build_vector_store(config)
@@ -172,6 +174,7 @@ async def dense_index(
             report = await pipeline.ingest(index, adapter.documents(), progress=report_progress)
             if persistent:
                 summary = {"documents": report.documents, "chunks": report.chunks}
+                marker.parent.mkdir(parents=True, exist_ok=True)  # a database makes no files
                 marker.write_text(json.dumps(summary) + "\n", encoding="utf-8")
     await store.check_embedder(index, fingerprint)
     return store, embedder, index, built

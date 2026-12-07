@@ -77,13 +77,13 @@ class IndexMetaStore:
                 )
                 self._db.commit()
             return
-        self._require_same(index, stored, fingerprint)
+        self.require_same(index, stored, fingerprint)
 
     def check(self, index: str, fingerprint: EmbedderFingerprint) -> None:
         """Before querying: refuse if the index was built with a different embedder."""
         stored = self.get(index)
         if stored is not None:
-            self._require_same(index, stored, fingerprint)
+            self.require_same(index, stored, fingerprint)
 
     def forget(self, index: str) -> None:
         """Drop the record (when the index itself is deleted and will be rebuilt)."""
@@ -96,9 +96,7 @@ class IndexMetaStore:
             self._db.close()
 
     @staticmethod
-    def _require_same(
-        index: str, stored: EmbedderFingerprint, current: EmbedderFingerprint
-    ) -> None:
+    def require_same(index: str, stored: EmbedderFingerprint, current: EmbedderFingerprint) -> None:
         if stored == current:
             return
         what = "; ".join(differences(stored, current))

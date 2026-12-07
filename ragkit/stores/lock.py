@@ -15,10 +15,30 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 
 LOCK_FILE = "ingest.lock"
+_PG_LOCK = 0x7261676C
 
 
 class IndexLockedError(ValueError):
     """Another process is writing to the index directory."""
+
+
+@contextmanager
+def pg_writer_lock(dsn: str) -> Iterator[None]:
+    """The same for PostgreSQL: an advisory lock held by a connection of its own, which the server
+    releases when the connection ends. One ingest at a time per database."""
+    from ragkit.stores.postgres import connect
+
+    db = connect(dsn)
+    try:
+        row = db.execute("SELECT pg_try_advisory_lock(%s)", (_PG_LOCK,)).fetchone()
+        if row is None or not row[0]:
+            raise IndexLockedError(
+                "another ingest is writing to this database; wait for it to finish and run this "
+                "again"
+            )
+        yield
+    finally:
+        db.close()
 
 
 @contextmanager

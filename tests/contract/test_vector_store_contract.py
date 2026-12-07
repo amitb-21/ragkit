@@ -22,17 +22,38 @@ DIM = 16
 FP = EmbedderFingerprint("test-model", DIM)
 INDEX = "docs@v1"
 
+# Stores whose writes are one transaction until save(): another process sees the last saved state,
+# nothing of an unsaved change. The file stores commit chunk rows at once and vectors on save().
+TRANSACTIONAL = {"pgvector"}
+
 FACTORIES: dict[str, Callable[[Path, bool], VectorStore]] = {
     "memory": lambda path, recover: MemoryVectorStore(directory=path, recover=recover),
     "faiss": lambda path, recover: FaissVectorStore(path=path, recover=recover),
 }
 
 
-@pytest.fixture(params=sorted(FACTORIES))
-def open_store(request: pytest.FixtureRequest, tmp_path: Path) -> Callable[[], VectorStore]:
-    """Opens (or reopens) the store at one directory, like restarting the process."""
-    factory = FACTORIES[request.param]
+ALL_STORES = [*sorted(FACTORIES), pytest.param("pgvector", marks=pytest.mark.integration)]
+
+
+@pytest.fixture(params=ALL_STORES)
+def store_name(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
+@pytest.fixture
+def open_store(
+    store_name: str, request: pytest.FixtureRequest, tmp_path: Path
+) -> Callable[[], VectorStore]:
+    """Opens (or reopens) the store at one place, like restarting the process."""
+    if store_name == "pgvector":
+        return request.getfixturevalue("open_pg_store")  # type: ignore[no-any-return]
+    factory = FACTORIES[store_name]
     return lambda recover=False: factory(tmp_path / "store", recover)
+
+
+@pytest.fixture
+def transactional(store_name: str) -> bool:
+    return store_name in TRANSACTIONAL
 
 
 def unit_vectors(n: int, dim: int = DIM, seed: int = 0) -> np.ndarray:
@@ -513,7 +534,7 @@ async def test_check_embedder_refuses_only_a_different_one(
 
 
 async def test_opening_for_reading_during_an_unsaved_write_loses_no_chunks(
-    open_store: Callable[..., VectorStore],
+    open_store: Callable[..., VectorStore], transactional: bool
 ) -> None:
     writer = open_store(recover=True)
     chunks, vectors = make_chunks(15), unit_vectors(15)
@@ -522,7 +543,7 @@ async def test_opening_for_reading_during_an_unsaved_write_loses_no_chunks(
     await writer.upsert(INDEX, chunks[10:], vectors[10:], embedder=FP)  # not saved yet
 
     reader = open_store()
-    assert await reader.list_chunks(INDEX) == chunks
+    assert await reader.list_chunks(INDEX) == (chunks[:10] if transactional else chunks)
     seen = {r.chunk.chunk_id for r in await reader.search(INDEX, vectors[0], 50)}
     assert seen == {c.chunk_id for c in chunks[:10]}
 
@@ -533,29 +554,36 @@ async def test_opening_for_reading_during_an_unsaved_write_loses_no_chunks(
 
 
 async def test_opening_for_reading_before_the_first_save_loses_no_chunks(
-    open_store: Callable[..., VectorStore],
+    open_store: Callable[..., VectorStore], transactional: bool
 ) -> None:
     writer = open_store(recover=True)
     chunks, vectors = await filled(writer, n=6)
     reader = open_store()
     assert await reader.search(INDEX, vectors[0], 5) == []
+    if transactional:
+        assert await reader.list_chunks(INDEX) == []
     await writer.save()
     assert len(await open_store().search(INDEX, vectors[0], 50)) == len(chunks)
 
 
 async def test_a_reader_still_gets_k_results_while_the_writer_replaces_chunks(
-    open_store: Callable[..., VectorStore],
+    open_store: Callable[..., VectorStore], transactional: bool
 ) -> None:
     writer = open_store(recover=True)
     chunks, vectors = await filled(writer, n=20, acl=["hr"])
     await writer.save()
     await writer.upsert(INDEX, chunks[:12], vectors[:12], embedder=FP)  # not saved yet
 
-    reader = open_store()  # its saved vectors for the first 12 chunks have lost their rows
+    reader = open_store()  # file stores: the vectors of the first 12 chunks have lost their rows
     untouched = {c.chunk_id for c in chunks[12:]}
     for flt in (None, Filter(any_of={"acl": ["hr"]})):
         results = await reader.search(INDEX, vectors[0], 8, flt)
-        assert {r.chunk.chunk_id for r in results} == untouched
+        if transactional:  # the whole saved index is still there, untouched by the writer
+            saved = await reader.search(INDEX, vectors[0], 50, flt)
+            assert {r.chunk.chunk_id for r in saved} == {c.chunk_id for c in chunks}
+            assert len(results) == 8
+        else:
+            assert {r.chunk.chunk_id for r in results} == untouched
         scores = [r.score for r in results]
         assert scores == sorted(scores, reverse=True)
         assert len(await reader.search(INDEX, vectors[0], 3, flt)) == 3

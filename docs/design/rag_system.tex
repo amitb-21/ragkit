@@ -497,7 +497,7 @@ source, so a person can check it.
   \node[blk] (emb)  at (9.3,0)  {Embedder\\ \sub{batched, cached}};
   \node[store] (vs) at (12.4,0) {Vector store};
   \node[store] (kw) at (9.3,-1.75) {Keyword index};
-  \node[store] (man) at (6.2,-1.75) {Manifest\\ \sub{doc hashes}};
+  \node[store] (man) at (6.2,-1.75) {Manifest\\ \sub{chunk ids per doc}};
   \draw[arr] (src) -- (load);
   \draw[arr] (load) -- (chk);
   \draw[arr] (chk) -- (emb);
@@ -1104,23 +1104,30 @@ answer time, neighbour expansion (Section~\ref{sec:gen}) adds the chunks around 
 async def ingest(self, index: str, docs: Iterable[Document]) -> IngestReport:
     report = IngestReport()
     for batch in itertools.batched(docs, 64):
+        split = {d.doc_id: self.chunker.split(d) for d in batch}
+        # compare the new chunks with the stored ones: catches edits to the text, the
+        # front matter and the chunker settings (a content hash would miss the last two)
         changed = [d for d in batch
-                   if await self.manifest.hash_of(index, d.doc_id) != d.content_hash]
+                   if await self.manifest.chunk_ids(index, d.doc_id) != ids(split[d.doc_id])]
         report.unchanged += len(batch) - len(changed)
-        chunks = [c for d in changed for c in self.chunker.split(d)]
+        chunks = [c for d in changed for c in split[d.doc_id]]
         vectors = await self.embedder.embed_documents([c.embed_text for c in chunks])
         async with self.store_tx(index) as tx:          # one transaction when the store supports it
             for d in changed:
                 await tx.delete_doc(d.doc_id)
             await tx.upsert(chunks, vectors)
         for d in changed:                               # manifest last: a crash means redo, not loss
-            await self.manifest.set_hash(index, d.doc_id, d.content_hash)
+            await self.manifest.record(index, d.doc_id, ids(split[d.doc_id]))
         report.updated += len(changed)
     return report
 \end{lstlisting}
 
 Deleted source documents are found by comparing the manifest with the current source
-listing. With FAISS (no transactions), a crash between delete and upsert can briefly drop
+listing of the ingested folder; documents from other folders are left alone. A file that
+fails to load keeps its old version. A file ingested by name and later through its folder is
+stored once (the folder's ID replaces the first); two different files that would get the same
+ID raise an error instead of silently replacing each other. A folder that no longer exists is
+reported, and \code{ragkit ingest --prune-missing} removes its documents. With FAISS (no transactions), a crash between delete and upsert can briefly drop
 a document; rerunning ingestion repairs it. With pgvector, delete and upsert share one
 transaction.
 
@@ -2764,7 +2771,7 @@ rag-system/
 |   |-- ingest/
 |   |   |-- loaders/                 # markdown.py  html.py  pdf.py
 |   |   |-- chunkers/                # structure_aware.py  fixed.py
-|   |   |-- manifest.py              # content hashes per doc
+|   |   |-- manifest.py              # stored chunk ids per doc
 |   |   `-- pipeline.py              # incremental ingestion
 |   |-- connectors/                  # base.py  web.py  git.py  openapi.py  gdrive.py
 |   |                                # confluence.py  notion.py  sharepoint.py  browser.py
